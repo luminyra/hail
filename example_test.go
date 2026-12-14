@@ -186,3 +186,34 @@ func ExampleGuard() {
 	// <nil>
 	// true
 }
+
+// QueueConfig.Inject stores the trace context of the request that enqueues
+// an event with it, and DispatcherConfig.Extract continues it when the event
+// is delivered. The functions fit an OpenTelemetry propagator, as here with
+// one hypothetical: prop.Inject(ctx, propagation.MapCarrier(h)) and
+// prop.Extract(ctx, propagation.MapCarrier(h)).
+func ExampleQueueConfig_inject() {
+	type traceKey struct{}
+	var db *sql.DB // opened with a PostgreSQL driver, such as pgx's stdlib
+	queue, err := hail.NewQueue(db, hail.QueueConfig{
+		Inject: func(ctx context.Context, h map[string]string) {
+			if id, ok := ctx.Value(traceKey{}).(string); ok {
+				h["traceparent"] = id
+			}
+		},
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	resolver := hail.ResolverFunc(func(context.Context, string) (hail.Endpoint, error) {
+		return hail.Endpoint{}, hail.ErrNoEndpoint
+	})
+	_, err = hail.NewDispatcher(queue, resolver, hail.DispatcherConfig{
+		Extract: func(ctx context.Context, h map[string]string) context.Context {
+			return context.WithValue(ctx, traceKey{}, h["traceparent"])
+		},
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+}

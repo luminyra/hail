@@ -409,3 +409,29 @@ func TestStoreFailures(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+type ctxKey struct{}
+
+func TestEnqueueInjectsHeadersFromTheContext(t *testing.T) {
+	f := &fakeDB{}
+	q := newQueue(t, f, QueueConfig{Inject: func(ctx context.Context, h map[string]string) {
+		if len(h) != 0 {
+			t.Errorf("injected into %v", h)
+		}
+		h["traceparent"], h["tenant"] = ctx.Value(ctxKey{}).(string), "injected"
+	}})
+	ctx := context.WithValue(t.Context(), ctxKey{}, "00-trace")
+	own := map[string]string{"tenant": "own"}
+	if err := q.Enqueue(ctx, nil, Event{Tenant: "t", Headers: own}, Event{Tenant: "t"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.args[0][4].Value; got != `{"tenant":"own","traceparent":"00-trace"}` {
+		t.Fatalf("stored %v", got)
+	}
+	if got := f.args[1][4].Value; got != `{"tenant":"injected","traceparent":"00-trace"}` {
+		t.Fatalf("stored %v", got)
+	}
+	if len(own) != 1 {
+		t.Fatalf("event headers changed: %v", own)
+	}
+}

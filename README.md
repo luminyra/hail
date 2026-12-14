@@ -116,7 +116,7 @@ err := queue.Enqueue(ctx, tx, events...)
 
 With a nil `tx`, `Enqueue` uses `QueueConfig.TxOf(ctx)`, such as `cask.DB.TxOf`, and else a transaction of its own. Enqueueing an event with a key takes a transaction-scoped lock on the tenant's key, so that the later of two transactions waits and its event is sent second. `Enqueue` takes the locks of its events in sorted order; a transaction that calls it several times should do so for keys in a consistent order, so two transactions cannot deadlock. Events without a key take no lock and are not ordered.
 
-`QueueConfig.Accept(ctx, tx, event)` is asked about each event in the same transaction: refuse those of a tenant with no endpoint, or of a type no endpoint takes, and they are not stored at all. `Event.ID` defaults to a UUIDv7. `Event.Headers` is stored with the event and given to middleware, not sent: put a trace context there. `Queue.Purge(ctx, tenant)` drops a tenant's events, such as when it is deleted.
+`QueueConfig.Accept(ctx, tx, event)` is asked about each event in the same transaction: refuse those of a tenant with no endpoint, or of a type no endpoint takes, and they are not stored at all. `Event.ID` defaults to a UUIDv7. `Event.Headers` is stored with the event and given to middleware, not sent: put a trace context there, or let `QueueConfig.Inject` do it ([Trace deliveries](#trace-deliveries)). `Queue.Purge(ctx, tenant)` drops a tenant's events, such as when it is deleted.
 
 ### Resolve endpoints
 
@@ -138,6 +138,7 @@ A tenant has one endpoint. To fan out to several endpoints, make each one a tena
 | `Timeout` | 15s | Bound on each attempt; leases derive from it |
 | `Send` | `(&Sender{}).Send` | The `Handler` that makes an attempt |
 | `Middleware` | none | Wrappers around `Send`, the first outermost |
+| `Extract` | none | Turns an event's headers into the context of its attempt |
 | `Logger` | `slog.Default()` | Failures, warnings and dropped events, never payloads |
 
 `Sender` posts with `Content-Type: application/json` and `User-Agent: hail` unless told otherwise, reads at most `MaxResponse` (4 KiB) of the answer, and keeps the URL out of its errors, since it may carry a credential. A 2xx answer is an acceptance, unless `Accept` refuses it: set `Accept` for receivers that answer 200 with an error code in the body, as many chat bot webhooks do. Any other answer is a `*StatusError` with the code, the `Retry-After` wait and the start of the body.
@@ -169,7 +170,25 @@ cfg := hail.DispatcherConfig{Send: (&hail.Sender{Client: guard.Client(nil)}).Sen
 
 ### Trace deliveries
 
-Put the trace context in `Event.Headers` when enqueueing, and continue it in a `Middleware`. For example, with a `dove.Middleware` such as `oteldove.Middleware`:
+An event is delivered later, and elsewhere, than the request that enqueued it. To keep them in one trace, `QueueConfig.Inject(ctx, headers)` writes fields of the context of `Enqueue` into an empty map stored with each event, under the event's own `Headers`, and `DispatcherConfig.Extract(ctx, headers)` turns them back into the context of each attempt, which `Send`, `Middleware`, the logger, `OnOutcome`, `DeadLetter` and `Gone` then get. Both take the map an OpenTelemetry propagator takes as a `propagation.MapCarrier`, so W3C Trace Context carries the trace with no tracing code in hail:
+
+```go
+prop := propagation.TraceContext{}
+queue, err := hail.NewQueue(db, hail.QueueConfig{
+	Inject: func(ctx context.Context, h map[string]string) { prop.Inject(ctx, propagation.MapCarrier(h)) },
+})
+// ...
+dispatcher, err := hail.NewDispatcher(queue, resolver, hail.DispatcherConfig{
+	Extract: func(ctx context.Context, h map[string]string) context.Context {
+		return prop.Extract(ctx, propagation.MapCarrier(h))
+	},
+	Middleware: []hail.Middleware{traced}, // starts a span per attempt
+})
+```
+
+`Extract` makes the enqueuing span the parent of what the attempt starts. To start each delivery in a trace of its own instead, linked to that span as the OpenTelemetry messaging conventions describe, start the span in a `Middleware` with `trace.WithNewRoot()` and `trace.WithLinks(trace.LinkFromContext(ctx))`.
+
+Headers set by hand work too: put the trace context in `Event.Headers` and continue it in a `Middleware`, such as an adapter to a `dove.Middleware` like `oteldove.Middleware`:
 
 ```go
 func fromDove(m dove.Middleware) hail.Middleware {
@@ -206,6 +225,7 @@ The rounds go on while events are due. A round in which the endpoint accepts not
 | Verify a webhook | `Verify`, `Verifier.Verify`, `Verifier.VerifyRequest`, `DefaultTolerance` |
 | Manage secrets | `Secret`, `NewSecret`, `ParseSecret`, `MustParseSecret`, `Secret.Encode`, `MinSecretLen`, `ErrSecretTooShort` |
 | Store events | `NewQueue`, `QueueConfig`, `Queue.Enqueue`, `Queue.Purge`, `Event` |
+| Carry context to delivery | `QueueConfig.Inject`, `DispatcherConfig.Extract` |
 | Create tables | `Schema`, `Queue.Schema`, `Queue.CreateTables`, `DefaultTable` |
 | Find endpoints | `Resolver`, `ResolverFunc`, `Endpoint`, `ErrNoEndpoint` |
 | Deliver | `NewDispatcher`, `DispatcherConfig`, `Dispatcher.Start`, `Wait`, `Shutdown`, `Close`, `Sweep` |

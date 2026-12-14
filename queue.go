@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -35,6 +36,13 @@ type QueueConfig struct {
 	// Use it to enqueue nothing for a tenant without an endpoint, or for an
 	// event type no endpoint of the tenant takes.
 	Accept func(ctx context.Context, tx *sql.Tx, e Event) (bool, error)
+	// Inject, when set, adds headers from the context of Enqueue to each
+	// event it stores, such as the trace context of the request that made
+	// the change, for DispatcherConfig.Extract to continue during delivery.
+	// It writes into an empty map, as an OpenTelemetry propagator does into
+	// a propagation.MapCarrier; the event's own Headers win over what it
+	// writes.
+	Inject func(ctx context.Context, headers map[string]string)
 }
 
 // Queue keeps events in a PostgreSQL table, through database/sql, until a
@@ -192,9 +200,15 @@ func (q *Queue) enqueue(ctx context.Context, tx *sql.Tx, events []Event) error {
 		}
 	}
 	for _, e := range accepted {
+		fields := e.Headers
+		if q.cfg.Inject != nil {
+			fields = make(map[string]string, len(e.Headers))
+			q.cfg.Inject(ctx, fields)
+			maps.Copy(fields, e.Headers)
+		}
 		headers := []byte("{}")
-		if len(e.Headers) > 0 {
-			headers, _ = json.Marshal(e.Headers) // a map of strings always encodes
+		if len(fields) > 0 {
+			headers, _ = json.Marshal(fields) // a map of strings always encodes
 		}
 		id := cmp.Or(e.ID, uuid.NewV7().String())
 		payload := e.Payload

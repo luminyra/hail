@@ -714,3 +714,37 @@ func TestResolverFunc(t *testing.T) {
 		t.Fatalf("%+v %v", ep, err)
 	}
 }
+
+type traceKey struct{}
+
+func TestDispatcherExtractsTheContextOfEachEvent(t *testing.T) {
+	h := newHarness(t)
+	var mu sync.Mutex
+	seen := map[string]string{}
+	note := func(ctx context.Context, where string) {
+		mu.Lock()
+		defer mu.Unlock()
+		v, _ := ctx.Value(traceKey{}).(string)
+		seen[where] = v
+	}
+	h.store.add(Event{Tenant: "t", Headers: map[string]string{"traceparent": "x"}})
+	h.start(DispatcherConfig{
+		Extract: func(ctx context.Context, headers map[string]string) context.Context {
+			return context.WithValue(ctx, traceKey{}, headers["traceparent"])
+		},
+		Send: func(ctx context.Context, d Delivery) error {
+			note(ctx, "send")
+			return resil.Stop(errors.New("refused"))
+		},
+		DeadLetter: func(ctx context.Context, e Event, err error) error {
+			note(ctx, "dead letter")
+			return nil
+		},
+	})
+	eventually(t, "the event given up", func() bool { return len(h.out.of(Expired)) == 1 })
+	mu.Lock()
+	defer mu.Unlock()
+	if seen["send"] != "x" || seen["dead letter"] != "x" {
+		t.Fatal(seen)
+	}
+}

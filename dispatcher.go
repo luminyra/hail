@@ -75,6 +75,12 @@ type DispatcherConfig struct {
 	Send Handler
 	// Middleware wraps Send, the first outermost.
 	Middleware []Middleware
+	// Extract, when set, turns the headers stored with an event, such as
+	// those QueueConfig.Inject added, back into the context of its attempt,
+	// as an OpenTelemetry propagator does from a propagation.MapCarrier.
+	// The context it returns, which must derive from ctx, is the one given
+	// to Send and Middleware, the logger, OnOutcome, DeadLetter and Gone.
+	Extract func(ctx context.Context, headers map[string]string) context.Context
 	// Logger logs failures and dropped events, never their payload. Nil
 	// means slog.Default().
 	Logger *slog.Logger
@@ -409,6 +415,9 @@ type attempted struct {
 
 // attempt makes one attempt at w and records what came of it.
 func (d *Dispatcher) attempt(ctx context.Context, ep Endpoint, w queued) attempted {
+	if d.cfg.Extract != nil {
+		ctx = d.cfg.Extract(ctx, w.event.Headers)
+	}
 	record, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
 	defer cancel()
 	attrs := []any{slog.String("tenant", w.event.Tenant), slog.String("webhook_id", w.event.ID)}

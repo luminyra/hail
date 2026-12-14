@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file. The format
 is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `QueueConfig.Inject` writes fields of the context of `Enqueue`, such as a trace context, into the headers stored with each event, under the event's own `Headers`, and `DispatcherConfig.Extract` turns them back into the context of each attempt, given to `Send`, `Middleware`, the logger, `OnOutcome`, `DeadLetter` and `Gone`. Both take a `map[string]string`, as an OpenTelemetry propagator does through `propagation.MapCarrier`, so that a delivery continues the trace of the request that enqueued it. The events table is unchanged: the headers go in its `headers` column, as before.
+
 ## [0.3.0] - 2026-12-15
 
 Released as `v0.3.0`.
