@@ -9,10 +9,12 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"time"
 
 	"github.com/luminyra/hail"
+	"github.com/luminyra/trans"
 )
 
 // A sender signs a webhook, and the receiver verifies it with the same
@@ -147,4 +149,40 @@ func ExampleDispatcher() {
 	if err := tx.Commit(); err != nil {
 		log.Fatal(err)
 	}
+}
+
+// A Sender without a Client refuses internal addresses. A trans.Guard
+// provides the client; this one allows 127.0.0.0/8, so that the receiver of
+// the example can listen on the loopback address.
+func ExampleGuard() {
+	ctx := context.Background()
+	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Println("received", r.Header.Get(hail.HeaderID))
+	}))
+	defer receiver.Close()
+	delivery := hail.Delivery{
+		Event:    hail.Event{ID: "msg_1", Payload: []byte(`{"type":"user.created"}`)},
+		Endpoint: hail.Endpoint{URL: receiver.URL, Secrets: []hail.Secret{hail.NewSecret()}},
+	}
+
+	guard, err := trans.NewGuard(trans.GuardConfig{
+		Allow: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")},
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	sender := &hail.Sender{Client: guard.Client(nil)}
+	fmt.Println(sender.Send(ctx, delivery))
+
+	// The same endpoint, with no allowance, is refused before any connection.
+	strict, err := trans.NewGuard(trans.GuardConfig{})
+	if err != nil {
+		log.Fatal(err)
+	}
+	err = (&hail.Sender{Client: strict.Client(nil)}).Send(ctx, delivery)
+	fmt.Println(errors.Is(err, trans.ErrBlocked))
+	// Output:
+	// received msg_1
+	// <nil>
+	// true
 }
