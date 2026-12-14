@@ -6,6 +6,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-14
+
+Released as `v0.1.0`.
+
 ### Added
 
 - `Sign`, `SetHeaders`, `Verify` and `Verifier` sign and check webhooks as Standard Webhooks describes: `webhook-id`, `webhook-timestamp` and a `webhook-signature` of `v1` HMAC-SHA256 signatures, one per secret for rotation, compared in constant time, with a timestamp tolerance (`DefaultTolerance`, 5 minutes). `Verifier.VerifyRequest` reads a bounded body and leaves it readable again. `Secret` is serialized as `whsec_` and base64 (`NewSecret`, `ParseSecret`, `Encode`) and masked by `String` and `LogValue`. Tested against the reference libraries' vectors.
@@ -15,4 +19,4 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Dependencies
 
-- `github.com/luminyra/trans`: `Guard` is not in a release yet; `go.mod` names `v0.4.0` and the workspace provides the newer code, and the integration module replaces `trans` and `veto` with the sibling checkouts. Require the `trans` release that has `Guard` before tagging hail.
+- Requires `trans` v0.5.0, for `Guard`, and `resil` v0.5.0.
