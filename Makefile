@@ -7,7 +7,7 @@ MODULES := .
 export GOWORK := off
 
 .DEFAULT_GOAL := help
-.PHONY: help fmt fmt-check tidy vet fix test cover examples check vuln bench integration
+.PHONY: help fmt fmt-check tidy vet fix test cover check vuln bench integration
 
 help: ## List targets
 	@awk 'BEGIN { FS = ":.*## " } /^[a-z-]+:.*## / { printf "  %-12s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
@@ -34,8 +34,11 @@ tidy: ## Verify module metadata against the selected dependencies
 vet: ## Run static analysis in every module
 	$(call in_modules,$(GO) vet ./...)
 
-fix: ## Show Go modernizations
-	$(call in_modules,$(GO) fix -diff ./...)
+fix: ## Fail if go fix would change a file in any module (the CI gate)
+	@status=0; for mod in $$(find . -name go.mod -not -path './.git/*' | sort); do \
+		dir=$$(dirname "$$mod"); out=$$(cd "$$dir" && $(GO) fix -diff ./...); \
+		if [ -n "$$out" ]; then printf '%s\n' "$$out"; status=1; fi; \
+	done; exit $$status
 
 test: ## Run tests
 	$(call in_modules,$(GO) test -count=1 ./...)
@@ -50,10 +53,8 @@ cover: ## Verify coverage with randomized race tests in each module
 vuln: ## Scan for reachable vulnerabilities
 	$(call in_modules,govulncheck ./...)
 
-examples: ## Verify the package examples
-	$(call in_modules,$(GO) test -count=1 -run='^Example' ./...)
 
-check: fmt-check tidy vet cover examples ## Run the repository checks
+check: fmt-check tidy vet fix cover ## Run the repository checks
 
 bench: ## Benchmark signing and verification
 	$(GO) test -run='^$$' -bench=. -benchmem -count=$(COUNT) .
