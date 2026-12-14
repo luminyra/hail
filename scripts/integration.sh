@@ -17,5 +17,5 @@ done
 export POSTGRES_DSN="postgres://postgres:test@$pg_host/hail?sslmode=disable"
 # The module holds the drivers and replaces hail with this checkout, so it
 # runs outside any go.work.
-cd "$(dirname "$0")/internal/integration"
+cd "$(dirname "$0")/../internal/integration"
 GOWORK=off "${GO:-go}" test -race -count=1 -v ./...

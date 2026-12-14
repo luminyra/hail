@@ -56,4 +56,4 @@ bench: ## Benchmark signing and verification
 	$(GO) test -run='^$$' -bench=. -benchmem -count=$(COUNT) .
 
 integration: ## Run the queue and dispatcher against a disposable PostgreSQL server
-	GO="$(GO)" ./integration.sh
+	GO="$(GO)" ./scripts/integration.sh
