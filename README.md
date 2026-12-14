@@ -1,4 +1,4 @@
-<img align="right" src="https://images.luminyra.dev/luminyra/github/hail/logo.webp" alt="hail logo" width="96" height="96">
+<img align="right" src="https://images.luminyra.dev/luminyra/github/hail/logo.webp" alt="A brass service bell with a coral button." width="96" height="96">
 
 # hail
 
@@ -17,7 +17,7 @@ hail calls out to someone when something happens. It delivers webhooks from a Go
 - **Safe by default.** The default HTTP client refuses internal addresses and follows no redirect.
 
 <p align="center">
-  <img src="https://images.luminyra.dev/luminyra/github/hail/cover.webp" alt="hail cover" width="640">
+  <img src="https://images.luminyra.dev/luminyra/github/hail/cover.webp" alt="A brass bell on a walnut base stands beside two envelopes, one sealed with wax." width="640">
 </p>
 
 ## Contents
@@ -40,6 +40,8 @@ go get github.com/luminyra/hail
 Requires Go 1.27 or later. The module imports the standard library and three Luminyra modules, `resil` for backoff and `trans` for the outbound guard, with what they import (`conc`, `errs`, `fp`, `veto`). It talks to PostgreSQL through `database/sql`; bring your driver, such as pgx's `stdlib`.
 
 ## Getting started
+
+<p align="center"><a href="https://images.luminyra.dev/luminyra/github/hail/demo.webp"><img src="https://images.luminyra.dev/luminyra/github/hail/demo.webp" alt="The service commits an event to the queue. The dispatcher sends a signed POST request and the receiver verifies the signature." width="760"></a></p>
 
 Create the tables, tell the dispatcher where each tenant's endpoint is, enqueue in your transaction, and run the dispatcher.
 
