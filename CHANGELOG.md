@@ -4,15 +4,21 @@ All notable changes to this project are documented in this file. The format
 is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.3.0] - 2026-12-15
+
+Released as `v0.3.0`.
+
+### Changed
+
+- `ParseSecret` refused only an empty secret, so a typo such as `nope` became a three-byte signing key. It now refuses a secret that decodes to fewer than `MinSecretLen`, 16, bytes with an error matching the new `ErrSecretTooShort` (code `HAIL_SECRET_TOO_SHORT`). The secrets `NewSecret` makes, 32 bytes, and the 24 to 64 bytes Standard Webhooks asks for are unaffected; a configuration holding a shorter secret fails to load until it is replaced.
+
+## [0.2.0] - 2026-12-14
+
+Released as `v0.2.0`.
 
 ### Added
 
 - `Sender.Accept` is asked about every 2xx answer, with the start of its body, and can fail the attempt, for receivers such as chat bot webhooks that report a refusal in the body of a 200. The error is wrapped and retried like any other failure.
-
-### Fixed
-
-- `ParseSecret` refused only an empty secret, so a typo such as `nope` became a three-byte signing key. It now refuses a secret that decodes to fewer than `MinSecretLen`, 16, bytes with an error matching the new `ErrSecretTooShort` (code `HAIL_SECRET_TOO_SHORT`). The secrets `NewSecret` makes, 32 bytes, and the 24 to 64 bytes Standard Webhooks asks for are unaffected; a configuration holding a shorter secret fails to load until it is replaced.
 
 ## [0.1.0] - 2026-12-14
 
