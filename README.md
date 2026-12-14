@@ -15,6 +15,7 @@ hail calls out to someone when something happens. It delivers webhooks from a Go
 - **Many instances.** Any number of dispatchers share a queue; a lease lets one at a time send a tenant's events.
 - **Polite retries.** Exponential backoff up to a lifetime, `Retry-After`, a tenant that accepts nothing left alone for longer each round, a dead-letter hook and a `410 Gone` hook.
 - **Safe by default.** The default HTTP client refuses internal addresses and follows no redirect.
+- **Chat bot alerts.** `hail/bot` renders alerts for Feishu (and Lark), WeCom, DingTalk and Slack bots, signs them as each bot asks and retries a refusal hidden in a 200; `hail/alertmanager` queues Prometheus Alertmanager notifications for them.
 
 <p align="center">
   <img src="https://images.luminyra.dev/luminyra/github/hail/cover-v4.webp" alt="A ringing handbell sends a sequence of echoes across the page." width="640">
@@ -23,7 +24,7 @@ hail calls out to someone when something happens. It delivers webhooks from a Go
 ## Contents
 
 - [When to use it](#when-to-use-it) · [Install](#install) · [Getting started](#getting-started)
-- [Common tasks](#common-tasks) · [How it works](#how-it-works) · [API at a glance](#api-at-a-glance) · [Development](#development)
+- [Common tasks](#common-tasks) · [Alert chat bots](#alert-chat-bots) · [Receive Alertmanager alerts](#receive-alertmanager-alerts) · [How it works](#how-it-works) · [API at a glance](#api-at-a-glance) · [Development](#development)
 
 ## When to use it
 
@@ -37,7 +38,7 @@ The queue runs on PostgreSQL. Delivery is at least once: a receiver drops a `web
 go get github.com/luminyra/hail
 ```
 
-Requires Go 1.27 or later. The module imports the standard library and three Luminyra modules, `resil` for backoff and `trans` for the outbound guard, with what they import (`conc`, `errs`, `fp`, `veto`). It talks to PostgreSQL through `database/sql`; bring your driver, such as pgx's `stdlib`.
+Requires Go 1.27 or later. The module, `hail/bot` and `hail/alertmanager` included, imports the standard library and three Luminyra modules, `resil` for backoff and `trans` for the outbound guard, with what they import (`conc`, `errs`, `fp`, `veto`). It talks to PostgreSQL through `database/sql`; bring your driver, such as pgx's `stdlib`.
 
 ## Getting started
 
@@ -205,6 +206,83 @@ func fromDove(m dove.Middleware) hail.Middleware {
 
 `Start`, `Wait`, `Shutdown` and `Close` make the dispatcher a `srv` endpoint: `app.Add(srv.Serve("webhooks", dispatcher))`. Run `Dispatcher.Sweep` now and then, such as hourly with `tick`: it drops events a day past their lifetime, which only a backlog too long to work through leaves behind, and leases that long expired.
 
+## Alert chat bots
+
+Package `github.com/luminyra/hail/bot` sends alerts for people to the incoming webhooks of chat bots, through the same queue, so they are retried, ordered and dead-lettered like any webhook. A `bot.Alert` has a `Type` (the hail event type), a `Source` shown as `[source]` before the title, a `Title`, a plain `Text` whose line breaks are kept, a `Severity` (`Info`, `Warning`, the default, or `Critical`; `ParseSeverity` reads the usual spellings), a `Resolved` flag, `Fields` shown as names and values, a `Link` with its `LinkText`, a `Time`, and the `Data` sent to machines.
+
+| `bot.Format` | Message |
+| --- | --- |
+| `Standard` | Standard Webhooks JSON, `{"type", "timestamp", "data"}`, signed with a `whsec_` secret |
+| `Feishu` | an interactive card whose header is red (critical), orange (warning), blue (info) or green (resolved), with the text as markdown, the fields, a button for the link and a note with the status and time |
+| `WeCom` | markdown, the status in `warning`, `comment` or `info` color |
+| `DingTalk` | markdown, with the heading as the title notifications show |
+| `Slack` | Block Kit (header, section, fields, a button, context) with the alert in one line as the plain `text` fallback |
+
+Feishu's international edition, Lark (`open.larksuite.com`), takes the same messages: use `Feishu` for both. Messages are cut to what the bots take, such as WeCom's 4096 bytes of markdown and Slack's 150-character header, at a character boundary.
+
+```go
+resolver := hail.ResolverFunc(func(ctx context.Context, tenant string) (hail.Endpoint, error) {
+	ch, err := channels.Get(ctx, tenant) // URL, format and secret, as you store them
+	if errors.Is(err, ErrNotFound) {
+		return hail.Endpoint{}, hail.ErrNoEndpoint
+	}
+	if err != nil {
+		return hail.Endpoint{}, err
+	}
+	return bot.Endpoint(ch.URL, ch.Format, ch.Secret)
+})
+sender := &bot.Sender{UserAgent: "billing"}
+dispatcher, err := hail.NewDispatcher(queue, resolver, hail.DispatcherConfig{Send: sender.Send})
+
+// Where it happens:
+e, err := bot.Event(ch.ID, ch.Format, bot.Alert{
+	Type: "payment.failing", Source: "billing", Title: "Payment provider failing",
+	Text: "12% of charges failed in the last 5 minutes", Severity: bot.Critical,
+})
+err = queue.Enqueue(ctx, tx, e)
+```
+
+`bot.Event` renders the alert and records its format in the event's headers, which are stored and not sent. `bot.Endpoint(url, format, secret)` checks the URL and secret and returns the `hail.Endpoint`: `Standard` requires a `whsec_` secret; Feishu and DingTalk take the signing secret of a bot that has one; WeCom and Slack take none, since their URL is the credential. `bot.Sender` wraps a `hail.Sender`, whose `Client`, `Timeout`, `UserAgent` and `Now` apply to every format. At each attempt it signs a Feishu message (`timestamp` and `sign` in the body) or a DingTalk URL (`timestamp` and `sign` in the query), so a retry hours later still carries a fresh signature, and it fails a 200 from Feishu, WeCom or DingTalk whose body has a nonzero `code`, `StatusCode` or `errcode` (`bot.Accept`, a `*bot.CodeError`), so that a refused or throttled message is retried like a 5xx. `Sender.Post` sends one event at once, such as a test message. `SignFeishu`, `SignDingTalk` and `Accept` are exported for senders of their own.
+
+Bot URLs carry credentials. `bot.Redact(url)` shows only the scheme and host, such as `https://qyapi.weixin.qq.com/…`, for logs and APIs; no error of the package includes a URL or a secret, and the signing secret stays in the `hail.Endpoint`'s masked `Secret`.
+
+Bots limit how fast they take messages, roughly: a WeCom group bot 20 a minute, a Feishu or Lark custom bot 100 a minute and 5 a second, a DingTalk robot 20 a minute, a Slack incoming webhook one a second. Send few, grouped messages; `DispatcherConfig.InFlight: 1` posts one message of a bot at a time, and a throttled message is retried with backoff. A DingTalk robot with a keyword check needs the keyword in each message: put it in `Source`.
+
+## Receive Alertmanager alerts
+
+Package `github.com/luminyra/hail/alertmanager` turns Prometheus Alertmanager into a sender of chat bot messages. `alertmanager.Receiver` is the `http.Handler` of a `webhook_config`: it reads each notification (payload version 4), maps it to a `bot.Alert` and enqueues it, rendered for each `Target` (a hail tenant and its `bot.Format`), in one transaction, keyed by the group so that a group's messages arrive in order. It answers 200 once queued, 500 when the queue fails, which Alertmanager retries, and 400, 401, 405 or 413 otherwise.
+
+```go
+http.Handle("POST /alertmanager", &alertmanager.Receiver{
+	Queue:   queue,
+	Source:  "prod",
+	Token:   os.Getenv("ALERTMANAGER_TOKEN"), // required as a bearer token when set
+	Targets: []alertmanager.Target{{Tenant: "oncall-feishu", Format: bot.Feishu}, {Tenant: "oncall-wecom", Format: bot.WeCom}},
+})
+```
+
+A notification becomes one message: the common `summary` annotation, else the `alertname`, with the count of firing and resolved alerts as the title; the most urgent `severity` label of its firing alerts; a line per alert with its `summary` (or `alertname`), `description` and the labels it does not share with the group; the common labels as fields; and Alertmanager's URL as the link. A notification of one alert links its `generatorURL` instead. It is resolved, and green, when all its alerts are, and its type is `alertmanager.firing` or `alertmanager.resolved`. `Split: true` sends a message per alert instead; `Group` and `Single` do the mapping for handlers of your own. A `Standard` target gets the whole notification as `data`.
+
+Grouping, inhibition, silences and repeats stay in Alertmanager. Given the bots' limits, group broadly and not too often:
+
+```yaml
+route:
+  receiver: chat
+  group_by: [alertname, cluster]  # one message per rule and cluster, not per instance
+  group_wait: 30s                 # gather the alerts that fire together
+  group_interval: 5m              # at most one update per group every 5 minutes
+  repeat_interval: 4h
+receivers:
+  - name: chat
+    webhook_configs:
+      - url: https://service.internal/alertmanager
+        send_resolved: true
+        max_alerts: 20            # the rest is counted as "and N more"
+        http_config:
+          authorization:
+            credentials_file: /etc/alertmanager/chat-token
+```
+
 ## How it works
 
 The queue has two tables: the events, with a sequence, tenant, key, type, headers, payload, creation time, attempt count, due time and last error; and the leases, one row per tenant being sent, with its owner, expiry and the number of rounds in a row it accepted nothing.
@@ -231,6 +309,8 @@ The rounds go on while events are due. A round in which the endpoint accepts not
 | Deliver | `NewDispatcher`, `DispatcherConfig`, `Dispatcher.Start`, `Wait`, `Shutdown`, `Close`, `Sweep` |
 | Send over HTTP | `Sender`, `StatusError`, `Handler`, `Middleware`, `Delivery` |
 | Observe | `Outcome`, `Result`, `DispatcherConfig.OnOutcome`, `DeadLetter`, `Gone` |
+| Alert chat bots | `bot.Alert`, `bot.Format`, `bot.ParseFormat`, `bot.Severity`, `bot.ParseSeverity`, `bot.Field`, `bot.Render`, `bot.Event`, `bot.Endpoint`, `bot.Sender`, `bot.Accept`, `bot.CodeError`, `bot.SignFeishu`, `bot.SignDingTalk`, `bot.Redact` |
+| Receive Alertmanager alerts | `alertmanager.Receiver`, `alertmanager.Target`, `alertmanager.Parse`, `alertmanager.Message`, `alertmanager.Group`, `alertmanager.Single` |
 
 ## Development
 

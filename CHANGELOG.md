@@ -4,6 +4,13 @@ All notable changes to this project are documented in this file. The format
 is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this
 project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Package `bot` sends alerts to chat bots through hail. `Alert` carries a title, text, severity (`Info`, `Warning`, `Critical`), resolved flag, fields, link, time and data; `Render` and `Event` render it as Standard Webhooks JSON, a Feishu (and Lark) interactive card with a header colored by severity, WeCom or DingTalk markdown, or Slack Block Kit with a plain text fallback, cut to the bots' limits. `Endpoint` turns a bot's URL and secret into a `hail.Endpoint`; `Sender` signs Feishu and DingTalk requests at the time of each attempt and fails a 200 whose body carries a bot's error code (`Accept`, `CodeError`), so that hail retries it. `SignFeishu`, `SignDingTalk`, `ParseFormat`, `ParseSeverity` and `Redact`, which shows only a webhook URL's host, are exported too. Moved from weir and extended.
+- Package `alertmanager` receives Prometheus Alertmanager webhooks (version 4): `Receiver` is an `http.Handler`, with an optional bearer token, that maps each notification, or each alert with `Split`, to a `bot.Alert` and enqueues it for its targets, keyed by group. `Parse`, `Group` and `Single` are exported for handlers of your own.
+
 ## [0.4.0] - 2026-12-15
 
 Released as `v0.4.0`.
