@@ -6,6 +6,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- `Sender.Accept` is asked about every 2xx answer, with the start of its body, and can fail the attempt, for receivers such as chat bot webhooks that report a refusal in the body of a 200. The error is wrapped and retried like any other failure.
+
 ## [0.1.0] - 2026-12-14
 
 Released as `v0.1.0`.

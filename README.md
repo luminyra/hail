@@ -140,7 +140,7 @@ A tenant has one endpoint. To fan out to several endpoints, make each one a tena
 | `Middleware` | none | Wrappers around `Send`, the first outermost |
 | `Logger` | `slog.Default()` | Failures, warnings and dropped events, never payloads |
 
-`Sender` posts with `Content-Type: application/json` and `User-Agent: hail` unless told otherwise, reads at most `MaxResponse` (4 KiB) of the answer, and keeps the URL out of its errors, since it may carry a credential. A 2xx answer is an acceptance; any other is a `*StatusError` with the code, the `Retry-After` wait and the start of the body.
+`Sender` posts with `Content-Type: application/json` and `User-Agent: hail` unless told otherwise, reads at most `MaxResponse` (4 KiB) of the answer, and keeps the URL out of its errors, since it may carry a credential. A 2xx answer is an acceptance, unless `Accept` refuses it: set `Accept` for receivers that answer 200 with an error code in the body, as many chat bot webhooks do. Any other answer is a `*StatusError` with the code, the `Retry-After` wait and the start of the body.
 
 ### Protect against server-side request forgery
 

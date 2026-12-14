@@ -74,6 +74,11 @@ type Sender struct {
 	MaxResponse int64
 	// Now dates each attempt. Nil means time.Now.
 	Now func() time.Time
+	// Accept, when set, is asked about every 2xx answer, with the start of
+	// its body, up to MaxResponse bytes. An error fails the attempt, which
+	// is retried like any other failure. Use it for receivers that report
+	// a refusal in the body of a 200, as many chat bot webhooks do.
+	Accept func(resp *http.Response, body []byte) error
 }
 
 // defaultClient refuses internal addresses, since tenants may choose their
@@ -88,8 +93,8 @@ var defaultClient = func() *http.Client {
 
 // Send posts the event's payload to the endpoint's URL, signed by each of
 // its secrets as of now, so that a receiver can refuse a recorded request
-// replayed later. It succeeds for a 2xx answer and returns a *StatusError
-// for any other. The URL stays out of every error, since it may carry a
+// replayed later. It succeeds for a 2xx answer that Accept, if set, does
+// not refuse, and returns a *StatusError for any other answer. The URL stays out of every error, since it may carry a
 // credential of the receiver's.
 func (s *Sender) Send(ctx context.Context, d Delivery) error {
 	ep := d.Endpoint
@@ -132,6 +137,11 @@ func (s *Sender) Send(ctx context.Context, d Delivery) error {
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, cmp.Or(s.MaxResponse, DefaultMaxResponse)))
 	_ = resp.Body.Close()
 	if resp.StatusCode/100 == 2 {
+		if s.Accept != nil {
+			if err := s.Accept(resp, body); err != nil {
+				return fmt.Errorf("hail: endpoint refused: %w", err)
+			}
+		}
 		return nil
 	}
 	return &StatusError{Code: resp.StatusCode, RetryAfter: retryAfter(resp.Header.Get("Retry-After"), now()), Body: body}

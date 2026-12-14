@@ -147,3 +147,30 @@ func TestSenderTimesOut(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestSenderAccept(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"errcode":310000,"errmsg":"sign not match"}`))
+	}))
+	defer srv.Close()
+	refused := errors.New("refused")
+	var seen string
+	s := &Sender{Client: srv.Client(), Accept: func(resp *http.Response, body []byte) error {
+		seen = string(body)
+		if resp.StatusCode == http.StatusOK && strings.Contains(seen, `"errcode":310000`) {
+			return refused
+		}
+		return nil
+	}}
+	d := Delivery{Endpoint: Endpoint{URL: srv.URL, Secrets: []Secret{NewSecret()}}, Event: Event{ID: "e1", Payload: []byte(`{}`)}}
+	if err := s.Send(context.Background(), d); !errors.Is(err, refused) {
+		t.Fatalf("Send = %v, want refused", err)
+	}
+	if seen == "" {
+		t.Fatal("Accept saw no body")
+	}
+	s.Accept = func(*http.Response, []byte) error { return nil }
+	if err := s.Send(context.Background(), d); err != nil {
+		t.Fatalf("Send = %v", err)
+	}
+}
