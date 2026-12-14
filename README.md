@@ -1,0 +1,227 @@
+<img align="right" src="https://images.luminyra.dev/luminyra/github/hail/logo.webp" alt="hail logo" width="96" height="96">
+
+# hail
+
+[![Go Reference](https://pkg.go.dev/badge/github.com/luminyra/hail.svg)](https://pkg.go.dev/github.com/luminyra/hail)
+[![CI](https://github.com/luminyra/hail/actions/workflows/ci.yml/badge.svg)](https://github.com/luminyra/hail/actions/workflows/ci.yml)
+[![Go Report Card](https://goreportcard.com/badge/github.com/luminyra/hail)](https://goreportcard.com/report/github.com/luminyra/hail)
+[![Go 1.27+](https://img.shields.io/badge/Go-1.27%2B-00ADD8?logo=go&logoColor=white)](https://go.dev/doc/devel/release)
+
+hail calls out to someone when something happens. It delivers webhooks from a Go service: events are committed to a PostgreSQL queue with the change they tell of, and a dispatcher posts each one, signed as [Standard Webhooks](https://www.standardwebhooks.com) describes, to the endpoint of the tenant it belongs to, retrying until it is accepted or too old.
+
+- **Standard Webhooks on both sides.** `Sign` and `SetHeaders` for senders, `Verify` and `Verifier` for receivers, with several secrets for rotation, timestamp tolerance and the reference test vectors.
+- **Transactional outbox.** `Queue.Enqueue` writes in your `*sql.Tx`, or the one your context carries, so no webhook is sent for a change rolled back and none is lost for one committed.
+- **Isolation and order.** Each tenant's events go apart from the others', so a slow or failing endpoint delays no one else. Events of one key, such as a user, arrive one at a time and in commit order.
+- **Many instances.** Any number of dispatchers share a queue; a lease lets one at a time send a tenant's events.
+- **Polite retries.** Exponential backoff up to a lifetime, `Retry-After`, a tenant that accepts nothing left alone for longer each round, a dead-letter hook and a `410 Gone` hook.
+- **Safe by default.** The default HTTP client refuses internal addresses and follows no redirect.
+
+<p align="center">
+  <img src="https://images.luminyra.dev/luminyra/github/hail/cover.webp" alt="hail cover" width="640">
+</p>
+
+## Contents
+
+- [When to use it](#when-to-use-it) · [Install](#install) · [Getting started](#getting-started)
+- [Common tasks](#common-tasks) · [How it works](#how-it-works) · [API at a glance](#api-at-a-glance) · [Development](#development)
+
+## When to use it
+
+Use hail when your service tells other systems of changes over HTTP: an auth service telling an app's backend that a user changed, a chat platform pushing messages to bots and integrations, an order system notifying a partner. Use it to receive Standard Webhooks too, from any sender. If the receivers are your own services on a message broker, publish with `dove` instead.
+
+The queue runs on PostgreSQL. Delivery is at least once: a receiver drops a `webhook-id` it has handled.
+
+## Install
+
+```sh
+go get github.com/luminyra/hail
+```
+
+Requires Go 1.27 or later. The module imports the standard library and three Luminyra modules, `resil` for backoff and `trans` for the outbound guard, with what they import (`conc`, `errs`, `fp`, `veto`). It talks to PostgreSQL through `database/sql`; bring your driver, such as pgx's `stdlib`.
+
+## Getting started
+
+Create the tables, tell the dispatcher where each tenant's endpoint is, enqueue in your transaction, and run the dispatcher.
+
+```go
+queue, err := hail.NewQueue(db, hail.QueueConfig{Table: "webhooks"})
+if err != nil {
+	return err
+}
+if err := queue.CreateTables(ctx); err != nil { // or add queue.Schema() to your migrations
+	return err
+}
+
+resolver := hail.ResolverFunc(func(ctx context.Context, tenant string) (hail.Endpoint, error) {
+	bot, err := bots.Get(ctx, tenant)
+	if errors.Is(err, ErrNotFound) || bot.WebhookURL == "" {
+		return hail.Endpoint{}, hail.ErrNoEndpoint
+	}
+	if err != nil {
+		return hail.Endpoint{}, err
+	}
+	return hail.Endpoint{URL: bot.WebhookURL, Secrets: []hail.Secret{bot.Secret}}, nil
+})
+dispatcher, err := hail.NewDispatcher(queue, resolver, hail.DispatcherConfig{})
+if err != nil {
+	return err
+}
+if err := dispatcher.Start(ctx); err != nil {
+	return err
+}
+defer dispatcher.Close()
+
+// In the transaction that writes the message:
+err = queue.Enqueue(ctx, tx, hail.Event{
+	Tenant:  bot.ID,                 // whose endpoint
+	Key:     conversation.ID,        // ordered within the tenant
+	Type:    "message.created",      // for Endpoint.Types
+	Payload: body,                   // sent as it is
+})
+```
+
+The receiver checks each request:
+
+```go
+verifier := hail.Verifier{Secrets: []hail.Secret{secret}}
+http.HandleFunc("POST /hooks", func(w http.ResponseWriter, r *http.Request) {
+	body, err := verifier.VerifyRequest(r)
+	if err != nil {
+		http.Error(w, "bad signature", http.StatusUnauthorized)
+		return
+	}
+	// Drop r.Header.Get(hail.HeaderID) if already handled, then act on body.
+})
+```
+
+## Common tasks
+
+### Sign and verify
+
+`Sign(id, at, payload, secrets...)` returns the `webhook-signature` value: `v1,` and the base64 HMAC-SHA256 of `id.timestamp.payload`, once per secret, separated by spaces. `SetHeaders` sets `webhook-id`, `webhook-timestamp` and `webhook-signature` on an `http.Header`.
+
+`Verify(header, payload, secrets...)` accepts a request if any `v1` signature matches any secret, compared in constant time, and its timestamp is within five minutes of now. `Verifier` sets the tolerance (negative turns the check off), the clock and `MaxBody` for `VerifyRequest`, which reads the body, verifies it and leaves `r.Body` readable again. Errors match `ErrMissingHeaders`, `ErrInvalidHeaders`, `ErrTooOld`, `ErrTooNew`, `ErrNoMatch`, `ErrBodyTooLarge` or `ErrNoSecret`.
+
+A `Secret` is shown to receivers as `whsec_` and base64: `NewSecret` makes 32 random bytes, `Encode` serializes, `ParseSecret` reads with or without the prefix. `String` and `LogValue` print `whsec_***`, so a secret logged by mistake stays secret. Give each endpoint its own.
+
+To rotate a secret, return both from the resolver, new first: every request carries both signatures until the receiver has the new one, then drop the old.
+
+### Enqueue in your transaction
+
+```go
+err := queue.Enqueue(ctx, tx, events...)
+```
+
+With a nil `tx`, `Enqueue` uses `QueueConfig.TxOf(ctx)`, such as `cask.DB.TxOf`, and else a transaction of its own. Enqueueing an event with a key takes a transaction-scoped lock on the tenant's key, so that the later of two transactions waits and its event is sent second. `Enqueue` takes the locks of its events in sorted order; a transaction that calls it several times should do so for keys in a consistent order, so two transactions cannot deadlock. Events without a key take no lock and are not ordered.
+
+`QueueConfig.Accept(ctx, tx, event)` is asked about each event in the same transaction: refuse those of a tenant with no endpoint, or of a type no endpoint takes, and they are not stored at all. `Event.ID` defaults to a UUIDv7. `Event.Headers` is stored with the event and given to middleware, not sent: put a trace context there. `Queue.Purge(ctx, tenant)` drops a tenant's events, such as when it is deleted.
+
+### Resolve endpoints
+
+The dispatcher asks the `Resolver` once per round of a tenant's deliveries, so a changed URL or secret applies to the next attempt; cache in it if your lookup is slow. `ErrNoEndpoint`, or an empty `URL`, drops the round's events as `Discarded`. Any other error keeps them, without counting an attempt, and leaves the tenant for `Retry.Delay`.
+
+A tenant has one endpoint. To fan out to several endpoints, make each one a tenant: enqueue an event per endpoint, with the endpoint's ID as `Tenant`. Each then has its own lane, order and backoff.
+
+`Endpoint.Types` filters by event type, exactly or by a prefix ending in `*` such as `user.*`; others are dropped as `Filtered`. `Endpoint.Header` adds request headers, such as an authorization the receiver asked for; it cannot replace the webhook headers.
+
+### Configure delivery
+
+| `DispatcherConfig` | Default | Meaning |
+| --- | --- | --- |
+| `Interval` | 1s | Time between looks for work |
+| `Retry` | 5s, ×2, up to 1h | Wait before the next attempt: `Delay`, `Multiplier`, `MaxDelay`, `Jitter` of a `resil.Retry` |
+| `Lifetime` | 72h | Age at which a failing event is given up, after one last attempt |
+| `InFlight` | 8 | Events of one tenant sent at a time, each of a different key |
+| `Tenants` | 256 | Tenants one dispatcher sends to at a time |
+| `Timeout` | 15s | Bound on each attempt; leases derive from it |
+| `Send` | `(&Sender{}).Send` | The `Handler` that makes an attempt |
+| `Middleware` | none | Wrappers around `Send`, the first outermost |
+| `Logger` | `slog.Default()` | Failures, warnings and dropped events, never payloads |
+
+`Sender` posts with `Content-Type: application/json` and `User-Agent: hail` unless told otherwise, reads at most `MaxResponse` (4 KiB) of the answer, and keeps the URL out of its errors, since it may carry a credential. A 2xx answer is an acceptance; any other is a `*StatusError` with the code, the `Retry-After` wait and the start of the body.
+
+### Protect against server-side request forgery
+
+The default `Sender` client dials through a [`trans.Guard`](https://github.com/luminyra/trans): connections to loopback, private, link-local (including cloud metadata at 169.254.169.254), carrier-grade NAT and other internal addresses are refused after DNS resolution, so a tenant cannot point its webhook at your internal services. Refusals match `trans.ErrBlocked` and are retried like any failure, so a tenant that fixes its URL is served on the next round. Redirects are not followed.
+
+When endpoints are on your private network, as for an internal backend, give the `Sender` a client of your own, guarded with the networks you allow:
+
+```go
+guard, err := trans.NewGuard(trans.GuardConfig{
+	Allow:        []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")},
+	MaxRedirects: -1,
+})
+if err != nil {
+	return err
+}
+cfg := hail.DispatcherConfig{Send: (&hail.Sender{Client: guard.Client(nil)}).Send}
+```
+
+### Handle outcomes, dead letters and gone endpoints
+
+`OnOutcome(ctx, Outcome)` is told of each event once its outcome is recorded: `Delivered`, `Failed` (with the `Retry` wait), `Expired`, `Discarded` or `Filtered`, with the attempt number, error and duration. Use it for metrics or an audit log.
+
+`DeadLetter(ctx, event, err)` gets each event given up, with its last error, before it is dropped: when it fails at or past its lifetime, or its handler marks the failure with `resil.Stop`. An event it fails to take is kept and given to it again.
+
+`Gone(ctx, tenant, endpoint)` is told of a `410 Gone`, by which Standard Webhooks lets a receiver ask for no more. Disable the endpoint, so the resolver returns `ErrNoEndpoint`; until then the event is retried like any failure.
+
+### Trace deliveries
+
+Put the trace context in `Event.Headers` when enqueueing, and continue it in a `Middleware`. For example, with a `dove.Middleware` such as `oteldove.Middleware`:
+
+```go
+func fromDove(m dove.Middleware) hail.Middleware {
+	return func(next hail.Handler) hail.Handler {
+		return func(ctx context.Context, d hail.Delivery) error {
+			h := m(func(ctx context.Context, _ dove.Message) error { return next(ctx, d) })
+			return h(ctx, dove.Message{ID: d.Event.ID, Topic: "webhook", Key: d.Event.Key, Headers: d.Event.Headers, Payload: d.Event.Payload})
+		}
+	}
+}
+```
+
+### Run it in a service
+
+`Start`, `Wait`, `Shutdown` and `Close` make the dispatcher a `srv` endpoint: `app.Add(srv.Serve("webhooks", dispatcher))`. Run `Dispatcher.Sweep` now and then, such as hourly with `tick`: it drops events a day past their lifetime, which only a backlog too long to work through leaves behind, and leases that long expired.
+
+## How it works
+
+The queue has two tables: the events, with a sequence, tenant, key, type, headers, payload, creation time, attempt count, due time and last error; and the leases, one row per tenant being sent, with its owner, expiry and the number of rounds in a row it accepted nothing.
+
+Every `Interval` the dispatcher lists, in random order, tenants that have an event due whose key has no older event, and that no live lease holds. It finds the tenants with events by skipping through an index one tenant at a time, and checks each in the index of due events, so the look costs one probe per tenant with events, however long their backlog. It claims a lease on as many as it has free `Tenants` slots and drains each in rounds. A round renews the lease, takes up to `InFlight` due events, oldest due first and at most one per key, resolves the endpoint, and sends them side by side.
+
+An accepted event is deleted. A failed one is postponed by the backoff of its attempt, or the endpoint's `Retry-After` if longer, and so are the later events of its key: they cannot go before it, and keeping them out of the due set keeps the look cheap while an endpoint is down. An event past its lifetime gets one last attempt, then goes to `DeadLetter` and is deleted.
+
+The rounds go on while events are due. A round in which the endpoint accepts nothing ends the drain and keeps the lease for the backoff of the number of such rounds in a row, so a dead endpoint is tried less and less often, and the events not tried keep their attempts. A round in which the endpoint asks to slow down (429, 502, 503, 504 or `Retry-After`) keeps the lease that long. Otherwise the lease is deleted when nothing is due. A round is bounded by `Timeout` plus 10 seconds and the lease by 10 seconds more, so nothing is sent or recorded once another dispatcher may have taken the tenant over; if the outcome of an attempt cannot be recorded, the tenant is left for `Retry.Delay` rather than sent again at once.
+
+`Shutdown(ctx)` starts no more rounds and lets attempts under way finish and be recorded. When `ctx` ends, or on `Close()`, attempts under way are abandoned: they do not count, the tenant's lease is released, and they are made again later, by this instance or another. Outcomes already known are still recorded, within 5 seconds.
+
+## API at a glance
+
+| Task | API |
+| --- | --- |
+| Sign a webhook | `Sign`, `SetHeaders`, `HeaderID`, `HeaderTimestamp`, `HeaderSignature` |
+| Verify a webhook | `Verify`, `Verifier.Verify`, `Verifier.VerifyRequest`, `DefaultTolerance` |
+| Manage secrets | `Secret`, `NewSecret`, `ParseSecret`, `MustParseSecret`, `Secret.Encode` |
+| Store events | `NewQueue`, `QueueConfig`, `Queue.Enqueue`, `Queue.Purge`, `Event` |
+| Create tables | `Schema`, `Queue.Schema`, `Queue.CreateTables`, `DefaultTable` |
+| Find endpoints | `Resolver`, `ResolverFunc`, `Endpoint`, `ErrNoEndpoint` |
+| Deliver | `NewDispatcher`, `DispatcherConfig`, `Dispatcher.Start`, `Wait`, `Shutdown`, `Close`, `Sweep` |
+| Send over HTTP | `Sender`, `StatusError`, `Handler`, `Middleware`, `Delivery` |
+| Observe | `Outcome`, `Result`, `DispatcherConfig.OnOutcome`, `DeadLetter`, `Gone` |
+
+## Development
+
+`make check` checks formatting and module metadata, vets, runs shuffled race tests with 95% statement coverage and runs the examples. Unit tests need no database: the dispatcher runs against an in-memory store that follows the queue's SQL, and the queue's statements run through a fake `database/sql` driver. Signing is tested against the vectors and cases of the Standard Webhooks reference libraries.
+
+`make integration` starts PostgreSQL 16 in Docker and runs the queue and dispatcher against it, from [internal/integration](internal/integration), a separate module that holds the driver. Use `make bench` to measure signing and verification.
+
+## Versioning
+
+hail follows [semantic versioning](https://semver.org/). Minor releases before v1.0 may change the API. Changes are listed in the [changelog](CHANGELOG.md).
+
+## Contributing
+
+Questions, bug reports and pull requests are welcome. See the [contributing guide](https://github.com/luminyra/.github/blob/main/CONTRIBUTING.md) and [security policy](https://github.com/luminyra/.github/blob/main/SECURITY.md).
+
+hail is released under the [MIT License](LICENSE).
