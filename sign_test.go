@@ -1,6 +1,7 @@
 package hail
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +12,8 @@ import (
 	"testing"
 	"testing/iotest"
 	"time"
+
+	"github.com/luminyra/errs"
 )
 
 // The test vector of the Standard Webhooks reference libraries
@@ -153,6 +156,18 @@ func TestSecrets(t *testing.T) {
 		if _, err := ParseSecret(bad); err == nil {
 			t.Fatalf("%q parsed", bad)
 		}
+	}
+	for _, short := range []string{"bm9wZQ==", "whsec_bm9wZQ==", "whsec_" + base64.StdEncoding.EncodeToString(make([]byte, MinSecretLen-1))} {
+		_, err := ParseSecret(short)
+		if code, _ := errs.Code.From(err); !errors.Is(err, ErrSecretTooShort) || code != "HAIL_SECRET_TOO_SHORT" {
+			t.Fatalf("%q: %v", short, err)
+		}
+	}
+	if _, err := ParseSecret("whsec_" + base64.StdEncoding.EncodeToString(make([]byte, MinSecretLen))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ParseSecret("whsec_"); !errors.Is(err, ErrNoSecret) {
+		t.Fatal(err)
 	}
 	if s.String() != "whsec_***" || fmt.Sprint(s) != "whsec_***" || fmt.Sprintf("%v", []Secret{s}) != "[whsec_***]" {
 		t.Fatalf("%v shown", s)

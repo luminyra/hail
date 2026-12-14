@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/luminyra/errs"
 )
 
 // The headers of a signed webhook, as Standard Webhooks names them.
@@ -29,6 +31,16 @@ const secretPrefix = "whsec_"
 // DefaultTolerance is how far the timestamp of a webhook may be from the
 // receiver's clock, either way, before Verify refuses it as a replay.
 const DefaultTolerance = 5 * time.Minute
+
+// MinSecretLen is the fewest bytes a secret that ParseSecret accepts may
+// decode to. Standard Webhooks asks for 24 to 64 random bytes; anything under
+// 16 is too short for an HMAC key.
+const MinSecretLen = 16
+
+// ErrSecretTooShort reports a secret that decodes to fewer than MinSecretLen
+// bytes. It carries the code HAIL_SECRET_TOO_SHORT and, as a sentinel, no
+// stack trace.
+var ErrSecretTooShort = errs.Sentinel("hail: secret too short", errs.Code.Attr("HAIL_SECRET_TOO_SHORT"))
 
 // DefaultMaxBody is how much of a request body Verifier.VerifyRequest reads
 // unless told otherwise.
@@ -70,7 +82,9 @@ func NewSecret() Secret {
 }
 
 // ParseSecret reads a secret serialized as whsec_ and base64, or as base64
-// alone, as the reference libraries accept.
+// alone, as the reference libraries accept. An empty secret fails with
+// ErrNoSecret, and one that decodes to fewer than MinSecretLen bytes with an
+// error matching ErrSecretTooShort.
 func ParseSecret(s string) (Secret, error) {
 	key, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(s, secretPrefix))
 	if err != nil {
@@ -78,6 +92,9 @@ func ParseSecret(s string) (Secret, error) {
 	}
 	if len(key) == 0 {
 		return nil, ErrNoSecret
+	}
+	if len(key) < MinSecretLen {
+		return nil, errs.Wrap(ErrSecretTooShort, fmt.Sprintf("hail: secret has %d bytes, want at least %d", len(key), MinSecretLen))
 	}
 	return key, nil
 }

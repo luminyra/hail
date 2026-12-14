@@ -104,7 +104,7 @@ http.HandleFunc("POST /hooks", func(w http.ResponseWriter, r *http.Request) {
 
 `Verify(header, payload, secrets...)` accepts a request if any `v1` signature matches any secret, compared in constant time, and its timestamp is within five minutes of now. `Verifier` sets the tolerance (negative turns the check off), the clock and `MaxBody` for `VerifyRequest`, which reads the body, verifies it and leaves `r.Body` readable again. Errors match `ErrMissingHeaders`, `ErrInvalidHeaders`, `ErrTooOld`, `ErrTooNew`, `ErrNoMatch`, `ErrBodyTooLarge` or `ErrNoSecret`.
 
-A `Secret` is shown to receivers as `whsec_` and base64: `NewSecret` makes 32 random bytes, `Encode` serializes, `ParseSecret` reads with or without the prefix. `String` and `LogValue` print `whsec_***`, so a secret logged by mistake stays secret. Give each endpoint its own.
+A `Secret` is shown to receivers as `whsec_` and base64: `NewSecret` makes 32 random bytes, `Encode` serializes, `ParseSecret` reads with or without the prefix and refuses a secret under `MinSecretLen`, 16 bytes once decoded, with an error matching `ErrSecretTooShort` (code `HAIL_SECRET_TOO_SHORT`), or an empty one with `ErrNoSecret`. `String` and `LogValue` print `whsec_***`, so a secret logged by mistake stays secret. Give each endpoint its own.
 
 To rotate a secret, return both from the resolver, new first: every request carries both signatures until the receiver has the new one, then drop the old.
 
@@ -204,7 +204,7 @@ The rounds go on while events are due. A round in which the endpoint accepts not
 | --- | --- |
 | Sign a webhook | `Sign`, `SetHeaders`, `HeaderID`, `HeaderTimestamp`, `HeaderSignature` |
 | Verify a webhook | `Verify`, `Verifier.Verify`, `Verifier.VerifyRequest`, `DefaultTolerance` |
-| Manage secrets | `Secret`, `NewSecret`, `ParseSecret`, `MustParseSecret`, `Secret.Encode` |
+| Manage secrets | `Secret`, `NewSecret`, `ParseSecret`, `MustParseSecret`, `Secret.Encode`, `MinSecretLen`, `ErrSecretTooShort` |
 | Store events | `NewQueue`, `QueueConfig`, `Queue.Enqueue`, `Queue.Purge`, `Event` |
 | Create tables | `Schema`, `Queue.Schema`, `Queue.CreateTables`, `DefaultTable` |
 | Find endpoints | `Resolver`, `ResolverFunc`, `Endpoint`, `ErrNoEndpoint` |
