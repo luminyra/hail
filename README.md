@@ -318,7 +318,7 @@ The rounds go on while events are due. A round in which the endpoint accepts not
 
 `make check` checks formatting and module metadata, vets, runs shuffled race tests with 95% statement coverage and runs the examples. Unit tests need no database: the dispatcher runs against an in-memory store that follows the queue's SQL, and the queue's statements run through a fake `database/sql` driver. Signing is tested against the vectors and cases of the Standard Webhooks reference libraries.
 
-`make integration` starts PostgreSQL 16 in Docker and runs the queue and dispatcher against it, from [internal/integration](internal/integration), a separate module that holds the driver. Use `make bench` to measure signing and verification.
+`make integration` starts PostgreSQL 18.7 in Docker and runs the queue and dispatcher against it, from [internal/integration](internal/integration), a separate module that holds the driver. Use `make bench` to measure signing and verification.
 
 ## Versioning
 
