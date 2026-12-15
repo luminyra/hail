@@ -28,6 +28,7 @@ type memEvent struct {
 	created  time.Time
 	due      time.Time
 	lastErr  string
+	pending  bool
 }
 
 type memLease struct {
@@ -209,7 +210,7 @@ func (m *memStore) due(_ context.Context, tenant string, limit int, lifetime tim
 		if len(out) == limit {
 			break
 		}
-		out = append(out, queued{seq: e.seq, event: e.event, attempts: e.attempts, expired: !e.created.After(now.Add(-lifetime))})
+		out = append(out, queued{seq: e.seq, event: e.event, attempts: e.attempts, pending: e.pending, lastError: e.lastErr, expired: !e.created.After(now.Add(-lifetime))})
 	}
 	return out, nil
 }
@@ -234,6 +235,7 @@ func (m *memStore) postpone(_ context.Context, w queued, wait time.Duration, cau
 		case e.seq == w.seq:
 			e.attempts++
 			e.lastErr = cause
+			e.pending = w.pending
 			e.due = due
 		case w.event.Key != "" && e.event.Tenant == w.event.Tenant && e.event.Key == w.event.Key && e.seq > w.seq:
 			e.due = due

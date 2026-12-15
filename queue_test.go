@@ -141,7 +141,7 @@ func TestNewQueueValidates(t *testing.T) {
 	}
 	q := newQueue(t, f, QueueConfig{Table: "chat.hooks"})
 	schema := q.Schema()
-	if len(schema) != 4 || !strings.Contains(schema[0], "CREATE TABLE IF NOT EXISTS chat.hooks (") ||
+	if len(schema) != 5 || !strings.Contains(schema[0], "CREATE TABLE IF NOT EXISTS chat.hooks (") ||
 		!strings.Contains(schema[1], "hooks_due ON chat.hooks") || !strings.Contains(schema[3], "chat.hooks_leases") {
 		t.Fatalf("%q", schema)
 	}
@@ -160,7 +160,7 @@ func TestCreateTables(t *testing.T) {
 	if err := q.CreateTables(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.statements(); len(got) != 4 || got[0] != Schema("")[0] {
+	if got := f.statements(); len(got) != 5 || got[0] != Schema("")[0] {
 		t.Fatalf("%q", got)
 	}
 	f.answer = func(string, []driver.NamedValue) reply { return reply{err: errors.New("boom")} }
@@ -297,10 +297,10 @@ func TestStoreStatements(t *testing.T) {
 		case strings.Contains(query, "RETURNING l.strikes"):
 			return reply{cols: []string{"strikes"}, rows: [][]driver.Value{{int64(2)}}}
 		case strings.HasPrefix(strings.TrimSpace(query), "SELECT seq"):
-			return reply{cols: []string{"seq", "id", "order_key", "event_type", "headers", "payload", "created_at", "attempts", "expired"},
+			return reply{cols: []string{"seq", "id", "order_key", "event_type", "headers", "payload", "created_at", "attempts", "expired", "dead_letter_pending", "last_error"},
 				rows: [][]driver.Value{
-					{int64(1), "e1", "ada", "user.created", []byte(`{"x":"y"}`), []byte("p"), now, int64(2), true},
-					{int64(2), "e2", nil, "", []byte(`{}`), []byte("q"), now, int64(0), false},
+					{int64(1), "e1", "ada", "user.created", []byte(`{"x":"y"}`), []byte("p"), now, int64(2), true, false, ""},
+					{int64(2), "e2", nil, "", []byte(`{}`), []byte("q"), now, int64(0), false, false, ""},
 				}}
 		}
 		return reply{affected: 1}
@@ -390,8 +390,8 @@ func TestStoreFailures(t *testing.T) {
 		t.Fatal("scanned two columns into nine")
 	}
 	f.answer = func(string, []driver.NamedValue) reply {
-		return reply{cols: []string{"seq", "id", "order_key", "event_type", "headers", "payload", "created_at", "attempts", "expired"},
-			rows: [][]driver.Value{{int64(1), "e1", nil, "", []byte(`not json`), []byte("p"), time.Now(), int64(0), false}}}
+		return reply{cols: []string{"seq", "id", "order_key", "event_type", "headers", "payload", "created_at", "attempts", "expired", "dead_letter_pending", "last_error"},
+			rows: [][]driver.Value{{int64(1), "e1", nil, "", []byte(`not json`), []byte("p"), time.Now(), int64(0), false, false, ""}}}
 	}
 	if _, err := q.due(ctx, "a", 1, time.Hour); err == nil {
 		t.Fatal("bad headers read")

@@ -253,9 +253,11 @@ type Receiver struct {
 	// Split sends one message per alert rather than one per notification.
 	// Mind the bots' rate limits.
 	Split bool
-	// Token, when set, is required as a bearer token, as Alertmanager's
+	// Token is required as a bearer token, as Alertmanager's
 	// http_config.authorization sends it.
 	Token string
+	// AllowUnauthenticated explicitly permits a missing Token.
+	AllowUnauthenticated bool
 	// MaxBody bounds the body. Zero means DefaultMaxBody.
 	MaxBody int64
 	// Logger logs refused and failed notifications, never their content.
@@ -269,6 +271,10 @@ func (rc *Receiver) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		w.Header().Set("Allow", http.MethodPost)
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if rc.Token == "" && !rc.AllowUnauthenticated {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
 	if rc.Token != "" {

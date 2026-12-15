@@ -421,7 +421,7 @@ func (d *Dispatcher) attempt(ctx context.Context, ep Endpoint, w queued) attempt
 	record, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
 	defer cancel()
 	attrs := []any{slog.String("tenant", w.event.Tenant), slog.String("webhook_id", w.event.ID)}
-	if !ep.Accepts(w.event.Type) {
+	if !w.pending && !ep.Accepts(w.event.Type) {
 		if err := d.store.remove(record, w.seq); err != nil {
 			return attempted{broken: err}
 		}
@@ -431,9 +431,14 @@ func (d *Dispatcher) attempt(ctx context.Context, ep Endpoint, w queued) attempt
 	n := w.attempts + 1
 	attrs = append(attrs, slog.Int("attempt", n))
 	start := time.Now()
-	call, stop := context.WithTimeout(ctx, d.cfg.Timeout)
-	err := d.send(call, Delivery{Event: w.event, Endpoint: ep, Attempt: n})
-	stop()
+	var err error
+	if w.pending {
+		err = errors.New(w.lastError)
+	} else {
+		call, stop := context.WithTimeout(ctx, d.cfg.Timeout)
+		err = d.send(call, Delivery{Event: w.event, Endpoint: ep, Attempt: n})
+		stop()
+	}
 	took := time.Since(start)
 	// Stopping, or the end of the round, cut the attempt short, which
 	// therefore does not count.
@@ -458,10 +463,12 @@ func (d *Dispatcher) attempt(ctx context.Context, ep Endpoint, w queued) attempt
 		}
 	}
 	attrs = append(attrs, slog.String("error", err.Error()))
-	if w.expired || resil.IsStop(err) {
+	if w.pending || w.expired || resil.IsStop(err) {
 		if d.cfg.DeadLetter != nil {
 			if dlErr := d.cfg.DeadLetter(record, w.event, err); dlErr != nil {
-				return attempted{failed: true, hint: hint, broken: fmt.Errorf("dead letter: %w", dlErr)}
+				w.pending = true
+				saveErr := d.store.postpone(record, w, d.cfg.Retry.Backoff(n), err.Error())
+				return attempted{failed: true, hint: hint, broken: errors.Join(fmt.Errorf("dead letter: %w", dlErr), saveErr)}
 			}
 		}
 		if rmErr := d.store.remove(record, w.seq); rmErr != nil {

@@ -332,6 +332,9 @@ func TestDispatcherKeepsWhatTheDeadLetterHookRefuses(t *testing.T) {
 		return nil
 	}})
 	eventually(t, "the drop", func() bool { return len(h.out.of(Expired)) == 1 })
+	if h.rec.calls.Load() != 1 {
+		t.Error("resent expired webhook")
+	}
 	if calls.Load() != 2 || !strings.Contains(h.logs.String(), "dead letter: full") {
 		t.Fatalf("%d calls, logged %s", calls.Load(), h.logs.String())
 	}

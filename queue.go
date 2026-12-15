@@ -112,6 +112,7 @@ func Schema(table string) []string {
 	expires_at TIMESTAMPTZ NOT NULL,
 	strikes    INTEGER     NOT NULL DEFAULT 0
 )`,
+		`ALTER TABLE ` + table + ` ADD COLUMN IF NOT EXISTS dead_letter_pending BOOLEAN NOT NULL DEFAULT false`,
 	}
 }
 
@@ -242,7 +243,9 @@ type queued struct {
 	event    Event
 	attempts int
 	// expired is set on one that is too old to be tried again.
-	expired bool
+	expired   bool
+	pending   bool
+	lastError string
 }
 
 // store is what a Dispatcher needs of a queue.
@@ -349,7 +352,7 @@ func (q *Queue) changed(ctx context.Context, query string, args ...any) (bool, e
 func (q *Queue) due(ctx context.Context, tenant string, limit int, lifetime time.Duration) ([]queued, error) {
 	rows, err := q.db.QueryContext(ctx, q.sql(`
 		SELECT seq, id, order_key, event_type, headers, payload, created_at, attempts,
-		       created_at <= now() - $3::bigint * interval '1 microsecond' AS expired
+		       created_at <= now() - $3::bigint * interval '1 microsecond' AS expired, dead_letter_pending, coalesce(last_error, '')
 		FROM {events} w
 		WHERE tenant = $1 AND due_at <= now() AND `+head+`
 		ORDER BY due_at, seq LIMIT $2`), tenant, limit, lifetime.Microseconds())
@@ -363,7 +366,7 @@ func (q *Queue) due(ctx context.Context, tenant string, limit int, lifetime time
 		var key sql.NullString
 		var headers []byte
 		if err := rows.Scan(&w.seq, &w.event.ID, &key, &w.event.Type, &headers, &w.event.Payload,
-			&w.event.CreatedAt, &w.attempts, &w.expired); err != nil {
+			&w.event.CreatedAt, &w.attempts, &w.expired, &w.pending, &w.lastError); err != nil {
 			return nil, err
 		}
 		w.event.Key = key.String
@@ -395,10 +398,11 @@ func (q *Queue) postpone(ctx context.Context, w queued, wait time.Duration, caus
 	_, err := q.db.ExecContext(ctx, q.sql(`
 		UPDATE {events} SET
 			attempts = attempts + CASE WHEN seq = $1 THEN 1 ELSE 0 END,
-			last_error = CASE WHEN seq = $1 THEN $5 ELSE last_error END,
+			dead_letter_pending = CASE WHEN seq = $1 THEN $6 ELSE dead_letter_pending END,
+ last_error = CASE WHEN seq = $1 THEN $5 ELSE last_error END,
 			due_at = now() + $2::bigint * interval '1 microsecond'
 		WHERE seq = $1 OR (tenant = $3 AND order_key = $4 AND seq > $1)`),
-		w.seq, wait.Microseconds(), w.event.Tenant, key, cause)
+		w.seq, wait.Microseconds(), w.event.Tenant, key, cause, w.pending)
 	return err
 }
 

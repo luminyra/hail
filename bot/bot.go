@@ -19,6 +19,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -268,6 +269,12 @@ func truncateRunes(s string, n int) string {
 
 // Render builds an alert's payload in a format.
 func Render(f Format, a Alert) ([]byte, error) {
+	if a.Link != "" {
+		u, err := url.Parse(a.Link)
+		if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") || strings.ContainsAny(a.Link, " \\<>") {
+			return nil, fmt.Errorf("bot: link must be an HTTP or HTTPS URL")
+		}
+	}
 	var v any
 	switch f {
 	case Standard:
@@ -323,17 +330,27 @@ type object = map[string]any
 
 func plain(s string) object { return object{"tag": "plain_text", "content": s} }
 
+var mdEscapes = strings.NewReplacer("\\", "\\\\", "&", "&amp;", "<", "&lt;", ">", "&gt;", "[", "\\[", "]", "\\]", "(", "\\(", ")", "\\)", "*", "\\*", "`", "\\`", "_", "\\_", "#", "\\#", "!", "\\!", "~", "\\~", "|", "\\|")
+var linkEscapes = strings.NewReplacer("(", "%28", ")", "%29", "[", "%5B", "]", "%5D")
+
+func md(s string) string { return mdEscapes.Replace(s) }
+
+func markdownHeading(a Alert) string {
+	a.Title, a.Source, a.Text = md(a.Title), md(a.Source), md(a.Text)
+	return a.heading()
+}
+
 // feishu renders an interactive card (message card JSON 1.0), which
 // custom bots of Feishu and Lark take.
 func feishu(a Alert) any {
 	var elements []any
 	if b := a.body(); b != "" {
-		elements = append(elements, object{"tag": "markdown", "content": truncateBytes(b, maxText)})
+		elements = append(elements, object{"tag": "markdown", "content": truncateBytes(md(b), maxText)})
 	}
 	if len(a.Fields) > 0 {
 		var fields []any
 		for _, f := range a.Fields {
-			fields = append(fields, object{"is_short": true, "text": object{"tag": "lark_md", "content": "**" + f.Name + "**\n" + f.Value}})
+			fields = append(fields, object{"is_short": true, "text": object{"tag": "lark_md", "content": "**" + md(f.Name) + "**\n" + md(f.Value)}})
 		}
 		elements = append(elements, object{"tag": "div", "fields": fields})
 	}
@@ -364,7 +381,7 @@ func markdown(a Alert, heading, status, br string) string {
 	b.WriteString(status)
 	if t := a.body(); t != "" {
 		b.WriteString("\n\n")
-		b.WriteString(strings.ReplaceAll(t, "\n", br))
+		b.WriteString(strings.ReplaceAll(md(t), "\n", br))
 	}
 	if len(a.Fields) > 0 {
 		b.WriteString("\n\n")
@@ -372,11 +389,11 @@ func markdown(a Alert, heading, status, br string) string {
 			if i > 0 {
 				b.WriteString(br)
 			}
-			b.WriteString("> **" + f.Name + "**: " + f.Value)
+			b.WriteString("> **" + md(f.Name) + "**: " + md(f.Value))
 		}
 	}
 	if a.Link != "" {
-		b.WriteString("\n\n[" + linkText(a) + "](" + a.Link + ")")
+		b.WriteString("\n\n[" + md(linkText(a)) + "](" + linkEscapes.Replace(a.Link) + ")")
 	}
 	if fn := a.footnote(); fn != "" {
 		b.WriteString("\n\n" + fn)
@@ -395,13 +412,13 @@ func wecom(a Alert) any {
 		color = "comment"
 	}
 	status := `<font color="` + color + `">` + a.status() + `</font>`
-	return object{"msgtype": "markdown", "markdown": object{"content": markdown(a, "**"+a.heading()+"**", status, "\n")}}
+	return object{"msgtype": "markdown", "markdown": object{"content": markdown(a, "**"+markdownHeading(a)+"**", status, "\n")}}
 }
 
 // dingtalk renders a markdown message, whose title is what notifications
 // show.
 func dingtalk(a Alert) any {
-	text := markdown(a, "#### "+a.heading(), "**"+a.status()+"**", "  \n")
+	text := markdown(a, "#### "+markdownHeading(a), "**"+a.status()+"**", "  \n")
 	return object{"msgtype": "markdown", "markdown": object{"title": truncateRunes(a.heading(), maxCardTitle), "text": text}}
 }
 

@@ -21,6 +21,8 @@ hail calls out to someone when something happens. It delivers webhooks from a Go
   <img src="https://images.luminyra.dev/luminyra/github/hail/cover-v4.webp" alt="A ringing handbell sends a sequence of echoes across the page." width="640">
 </p>
 
+Bot Markdown escapes alert text and fields. Links must be HTTP or HTTPS URLs. Alertmanager receivers require a bearer token unless `AllowUnauthenticated` is true.
+
 ## Contents
 
 - [When to use it](#when-to-use-it) · [Install](#install) · [Getting started](#getting-started)
@@ -165,7 +167,7 @@ cfg := hail.DispatcherConfig{Send: (&hail.Sender{Client: guard.Client(nil)}).Sen
 
 `OnOutcome(ctx, Outcome)` is told of each event once its outcome is recorded: `Delivered`, `Failed` (with the `Retry` wait), `Expired`, `Discarded` or `Filtered`, with the attempt number, error and duration. Use it for metrics or an audit log.
 
-`DeadLetter(ctx, event, err)` gets each event given up, with its last error, before it is dropped: when it fails at or past its lifetime, or its handler marks the failure with `resil.Stop`. An event it fails to take is kept and given to it again.
+`DeadLetter(ctx, event, err)` gets each event given up, with its last error, before it is dropped: when it fails at or past its lifetime, or its handler marks the failure with `resil.Stop`. A failed hook is retried with the stored error text and backoff, without resending the webhook. Run the updated `CreateTables` or `Schema` before upgrading to add `dead_letter_pending`.
 
 `Gone(ctx, tenant, endpoint)` is told of a `410 Gone`, by which Standard Webhooks lets a receiver ask for no more. Disable the endpoint, so the resolver returns `ErrNoEndpoint`; until then the event is retried like any failure.
 
@@ -256,7 +258,7 @@ Package `github.com/luminyra/hail/alertmanager` turns Prometheus Alertmanager in
 http.Handle("POST /alertmanager", &alertmanager.Receiver{
 	Queue:   queue,
 	Source:  "prod",
-	Token:   os.Getenv("ALERTMANAGER_TOKEN"), // required as a bearer token when set
+	Token:   os.Getenv("ALERTMANAGER_TOKEN"), // required unless AllowUnauthenticated is explicitly true
 	Targets: []alertmanager.Target{{Tenant: "oncall-feishu", Format: bot.Feishu}, {Tenant: "oncall-wecom", Format: bot.WeCom}},
 })
 ```

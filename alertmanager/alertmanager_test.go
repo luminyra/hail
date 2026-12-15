@@ -211,8 +211,17 @@ func (failingBody) Read([]byte) (int, error) { return 0, errors.New("broken") }
 func TestReceiverReadError(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/", failingBody{})
 	w := httptest.NewRecorder()
-	(&Receiver{Queue: &queue{}}).ServeHTTP(w, req)
+	(&Receiver{Queue: &queue{}, AllowUnauthenticated: true}).ServeHTTP(w, req)
 	if w.Code != 400 {
 		t.Errorf("%d", w.Code)
+	}
+}
+
+func TestReceiverRequiresToken(t *testing.T) {
+	rc := Receiver{Queue: &queue{}, Targets: []Target{{Tenant: "ops", Format: bot.Feishu}}}
+	w := httptest.NewRecorder()
+	rc.ServeHTTP(w, httptest.NewRequest("POST", "/", strings.NewReader(firing)))
+	if w.Code != 401 {
+		t.Errorf("anonymous status %d", w.Code)
 	}
 }
