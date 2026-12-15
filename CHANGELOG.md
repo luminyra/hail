@@ -6,6 +6,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-15
+
+Released as `v0.7.0`.
+
 ### Changed
 
 - **Breaking:** `Schema` creates `dead_letter_pending` in the `CREATE TABLE` statement instead of adding it with `ALTER TABLE`. Until 1.0 there are no upgrade paths between versions, so recreate queue tables made by an earlier version.
