@@ -6,6 +6,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-15
+
+Released as `v0.6.0`.
+
 - Migrate dead_letter_pending before deploying binaries and configure Receiver.Token. Neutralize platform-specific markup, preserve complete escape units and warn when omitting invalid links.
 
 - Require Alertmanager authentication by default, escape bot Markdown, restrict links and persist failed dead-letter handoffs separately from webhook delivery. Apply the updated queue schema before upgrading.
