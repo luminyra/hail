@@ -21,12 +21,6 @@ hail calls out to someone when something happens. It delivers webhooks from a Go
   <img src="https://images.luminyra.dev/luminyra/github/hail/cover-v4.webp" alt="A ringing handbell sends a sequence of echoes across the page." width="640">
 </p>
 
-## Upgrade order
-
-1. Run the new Queue.CreateTables or apply Queue.Schema to every queue **before starting the new binary**. It adds dead_letter_pending (BOOLEAN NOT NULL DEFAULT false). Existing rows need no manual changes.
-2. Configure Receiver.Token for Alertmanager and send the matching bearer token. Only explicit AllowUnauthenticated permits an empty token.
-3. Roll out the new workers. A failed dead-letter hook retries separately from the webhook.
-
 ## Contents
 
 - [When to use it](#when-to-use-it) · [Install](#install) · [Getting started](#getting-started)

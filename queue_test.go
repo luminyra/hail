@@ -141,7 +141,7 @@ func TestNewQueueValidates(t *testing.T) {
 	}
 	q := newQueue(t, f, QueueConfig{Table: "chat.hooks"})
 	schema := q.Schema()
-	if len(schema) != 5 || !strings.Contains(schema[0], "CREATE TABLE IF NOT EXISTS chat.hooks (") ||
+	if len(schema) != 4 || !strings.Contains(schema[0], "CREATE TABLE IF NOT EXISTS chat.hooks (") ||
 		!strings.Contains(schema[1], "hooks_due ON chat.hooks") || !strings.Contains(schema[3], "chat.hooks_leases") {
 		t.Fatalf("%q", schema)
 	}
@@ -160,7 +160,7 @@ func TestCreateTables(t *testing.T) {
 	if err := q.CreateTables(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if got := f.statements(); len(got) != 5 || got[0] != Schema("")[0] {
+	if got := f.statements(); len(got) != 4 || got[0] != Schema("")[0] {
 		t.Fatalf("%q", got)
 	}
 	f.answer = func(string, []driver.NamedValue) reply { return reply{err: errors.New("boom")} }

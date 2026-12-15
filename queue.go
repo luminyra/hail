@@ -99,7 +99,9 @@ func Schema(table string) []string {
 	created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
 	attempts   INTEGER     NOT NULL DEFAULT 0,
 	due_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
-	last_error TEXT        NULL
+	last_error TEXT        NULL,
+	-- A failed dead-letter write, retried without sending the event again.
+	dead_letter_pending BOOLEAN NOT NULL DEFAULT false
 )`,
 		`CREATE INDEX IF NOT EXISTS ` + base + `_due ON ` + table + ` (tenant, due_at, seq)`,
 		`CREATE INDEX IF NOT EXISTS ` + base + `_key ON ` + table + ` (tenant, order_key, seq)`,
@@ -112,7 +114,6 @@ func Schema(table string) []string {
 	expires_at TIMESTAMPTZ NOT NULL,
 	strikes    INTEGER     NOT NULL DEFAULT 0
 )`,
-		`ALTER TABLE ` + table + ` ADD COLUMN IF NOT EXISTS dead_letter_pending BOOLEAN NOT NULL DEFAULT false`,
 	}
 }
 
