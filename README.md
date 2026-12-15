@@ -1,4 +1,4 @@
-<img align="right" src="https://images.luminyra.dev/luminyra/github/hail/logo-v4.webp" alt="A ringing handbell." width="96" height="96">
+<img align="right" src="https://images.luminyra.dev/luminyra/github/hail/logo-v5.webp" alt="A sealed envelope with a coral loop around it." width="96" height="96">
 
 # hail
 
