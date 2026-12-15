@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json/v2"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -26,14 +27,14 @@ func TestRender(t *testing.T) {
 	for f, want := range map[Format]string{
 		Standard: `{"data":{"provider":"anthropic"},"timestamp":"2026-12-14T10:00:00Z","type":"provider.disabled"}`,
 		Feishu: `{"card":{"config":{"wide_screen_mode":true},"elements":[{"content":"anthropic answered 401\nkey revoked","tag":"markdown"},` +
-			`{"fields":[{"is_short":true,"text":{"content":"**provider**\nanthropic","tag":"lark_md"}},{"is_short":true,"text":{"content":"**region**\n\u0026lt;us\u0026gt;","tag":"lark_md"}}],"tag":"div"},` +
+			`{"fields":[{"is_short":true,"text":{"content":"**provider**\nanthropic","tag":"lark_md"}},{"is_short":true,"text":{"content":"**region**\n＜us＞","tag":"lark_md"}}],"tag":"div"},` +
 			`{"actions":[{"tag":"button","text":{"content":"Open","tag":"plain_text"},"type":"default","url":"https://grafana.example/d/1"}],"tag":"action"},` +
 			`{"elements":[{"content":"Critical · 2026-12-14 10:00:00 UTC","tag":"plain_text"}],"tag":"note"}],` +
 			`"header":{"template":"red","title":{"content":"[weir] Provider disabled","tag":"plain_text"}}},"msg_type":"interactive"}`,
 		WeCom: `{"markdown":{"content":"**[weir] Provider disabled**\n\n\u003cfont color=\"warning\"\u003eCritical\u003c/font\u003e\n\nanthropic answered 401\nkey revoked\n\n` +
-			`\u003e **provider**: anthropic\n\u003e **region**: \u0026lt;us\u0026gt;\n\n[Open](https://grafana.example/d/1)\n\n2026-12-14 10:00:00 UTC"},"msgtype":"markdown"}`,
+			`\u003e **provider**: anthropic\n\u003e **region**: ＜us＞\n\n[Open](https://grafana.example/d/1)\n\n2026-12-14 10:00:00 UTC"},"msgtype":"markdown"}`,
 		DingTalk: `{"markdown":{"text":"#### [weir] Provider disabled\n\n**Critical**\n\nanthropic answered 401  \nkey revoked\n\n` +
-			`\u003e **provider**: anthropic  \n\u003e **region**: \u0026lt;us\u0026gt;\n\n[Open](https://grafana.example/d/1)\n\n2026-12-14 10:00:00 UTC","title":"[weir] Provider disabled"},"msgtype":"markdown"}`,
+			`\u003e **provider**: anthropic  \n\u003e **region**: ＜us＞\n\n[Open](https://grafana.example/d/1)\n\n2026-12-14 10:00:00 UTC","title":"[weir] Provider disabled"},"msgtype":"markdown"}`,
 		Slack: `{"blocks":[{"text":{"text":"[weir] Provider disabled","type":"plain_text"},"type":"header"},` +
 			`{"text":{"text":"anthropic answered 401\nkey revoked","type":"mrkdwn"},"type":"section"},` +
 			`{"fields":[{"text":"*provider*\nanthropic","type":"mrkdwn"},{"text":"*region*\n\u0026lt;us\u0026gt;","type":"mrkdwn"}],"type":"section"},` +
@@ -256,8 +257,48 @@ func TestUntrustedMarkdown(t *testing.T) {
 			t.Errorf("%s: %s %v", f, data, err)
 		}
 		a.Link = "javascript:alert(1)"
-		if _, err := Render(f, a); err == nil {
+		if got, err := Render(f, a); err != nil || string(got) != string(data) {
 			t.Errorf("%s allowed unsafe link", f)
 		}
+	}
+}
+
+func TestPlatformPunctuation(t *testing.T) {
+	const sample = "[a](b) *bold* <at> #_~ & ! |"
+	for f, want := range map[Format]string{
+		WeCom:    "［a］（b） ＊bold＊ ＜at＞ ＃_~ & ! |",
+		DingTalk: "［a］（b） ＊bold＊ ＜at＞ ＃＿~ & ! |",
+		Feishu:   "［a］（b） ＊bold＊ ＜at＞ #＿～ & ! |",
+		Slack:    "[a](b) *bold* &lt;at&gt; #_~ &amp; ! |",
+	} {
+		data, err := Render(f, Alert{Title: "title", Text: sample})
+		if err != nil || !strings.Contains(string(data), want) {
+			t.Error(f, string(data), err)
+		}
+	}
+	if got := slackLimit("x&amp;y", 5); got != "x…" {
+		t.Error(got)
+	}
+}
+
+func TestLiveBotSample(t *testing.T) {
+	if os.Getenv("HAIL_SEND_SAMPLE") != "yes" {
+		t.Skip("live sample disabled")
+	}
+	f, err := ParseFormat(os.Getenv("HAIL_BOT_FORMAT"))
+	if err != nil || f == Standard {
+		t.Fatal("select a chat format")
+	}
+	ep, err := Endpoint(os.Getenv("HAIL_BOT_URL"), f, os.Getenv("HAIL_BOT_SECRET"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	event, err := Event("sample", f, Alert{Title: "Formatting sample", Type: "test.sample", Text: "[literal](https://example.org) *bold* <at>all</at> #_~ & ! |", Fields: []Field{{"sample", "[field](value)"}}, Link: "https://example.org"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	event.ID = "sample"
+	if err := new(Sender).Post(t.Context(), ep, event); err != nil {
+		t.Fatal(err)
 	}
 }

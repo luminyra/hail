@@ -19,6 +19,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"slices"
 	"strings"
@@ -272,7 +273,8 @@ func Render(f Format, a Alert) ([]byte, error) {
 	if a.Link != "" {
 		u, err := url.Parse(a.Link)
 		if err != nil || u.Hostname() == "" || (u.Scheme != "http" && u.Scheme != "https") || strings.ContainsAny(a.Link, " \\<>") {
-			return nil, fmt.Errorf("bot: link must be an HTTP or HTTPS URL")
+			slog.Warn("hail/bot: omitted invalid alert link", "format", f)
+			a.Link = ""
 		}
 	}
 	var v any
@@ -330,12 +332,27 @@ type object = map[string]any
 
 func plain(s string) object { return object{"tag": "plain_text", "content": s} }
 
-var mdEscapes = strings.NewReplacer("\\", "\\\\", "&", "&amp;", "<", "&lt;", ">", "&gt;", "[", "\\[", "]", "\\]", "(", "\\(", ")", "\\)", "*", "\\*", "`", "\\`", "_", "\\_", "#", "\\#", "!", "\\!", "~", "\\~", "|", "\\|")
+// Full-width punctuation keeps each replacement a single truncation unit.
+func neutralize(extra string) func(string) string {
+	syntax := "[]()<>*" + "`" + extra
+	return func(s string) string {
+		return strings.Map(func(r rune) rune {
+			if strings.ContainsRune(syntax, r) {
+				return r + 0xfee0
+			}
+			return r
+		}, s)
+	}
+}
+
+var (
+	wecomText  = neutralize("#")
+	dingText   = neutralize("#_")
+	feishuText = neutralize("_~")
+)
 var linkEscapes = strings.NewReplacer("(", "%28", ")", "%29", "[", "%5B", "]", "%5D")
 
-func md(s string) string { return mdEscapes.Replace(s) }
-
-func markdownHeading(a Alert) string {
+func markdownHeading(a Alert, md func(string) string) string {
 	a.Title, a.Source, a.Text = md(a.Title), md(a.Source), md(a.Text)
 	return a.heading()
 }
@@ -345,12 +362,12 @@ func markdownHeading(a Alert) string {
 func feishu(a Alert) any {
 	var elements []any
 	if b := a.body(); b != "" {
-		elements = append(elements, object{"tag": "markdown", "content": truncateBytes(md(b), maxText)})
+		elements = append(elements, object{"tag": "markdown", "content": truncateBytes(feishuText(b), maxText)})
 	}
 	if len(a.Fields) > 0 {
 		var fields []any
 		for _, f := range a.Fields {
-			fields = append(fields, object{"is_short": true, "text": object{"tag": "lark_md", "content": "**" + md(f.Name) + "**\n" + md(f.Value)}})
+			fields = append(fields, object{"is_short": true, "text": object{"tag": "lark_md", "content": "**" + feishuText(f.Name) + "**\n" + feishuText(f.Value)}})
 		}
 		elements = append(elements, object{"tag": "div", "fields": fields})
 	}
@@ -374,7 +391,7 @@ func feishu(a Alert) any {
 // markdown is the message of WeCom and DingTalk: a heading, the status,
 // the text, the fields, the link and the time. status renders the status
 // line, br the line break within the text.
-func markdown(a Alert, heading, status, br string) string {
+func markdown(a Alert, heading, status, br string, md func(string) string) string {
 	var b strings.Builder
 	b.WriteString(heading)
 	b.WriteString("\n\n")
@@ -393,9 +410,12 @@ func markdown(a Alert, heading, status, br string) string {
 		}
 	}
 	if a.Link != "" {
-		b.WriteString("\n\n[" + md(linkText(a)) + "](" + linkEscapes.Replace(a.Link) + ")")
+		link := "\n\n[" + md(linkText(a)) + "](" + linkEscapes.Replace(a.Link) + ")"
+		if b.Len()+len(link) <= maxText {
+			b.WriteString(link)
+		}
 	}
-	if fn := a.footnote(); fn != "" {
+	if fn := a.footnote(); fn != "" && b.Len()+len(fn)+2 <= maxText {
 		b.WriteString("\n\n" + fn)
 	}
 	return truncateBytes(b.String(), maxText)
@@ -412,18 +432,30 @@ func wecom(a Alert) any {
 		color = "comment"
 	}
 	status := `<font color="` + color + `">` + a.status() + `</font>`
-	return object{"msgtype": "markdown", "markdown": object{"content": markdown(a, "**"+markdownHeading(a)+"**", status, "\n")}}
+	return object{"msgtype": "markdown", "markdown": object{"content": markdown(a, "**"+markdownHeading(a, wecomText)+"**", status, "\n", wecomText)}}
 }
 
 // dingtalk renders a markdown message, whose title is what notifications
 // show.
 func dingtalk(a Alert) any {
-	text := markdown(a, "#### "+markdownHeading(a), "**"+a.status()+"**", "  \n")
+	text := markdown(a, "#### "+markdownHeading(a, dingText), "**"+a.status()+"**", "  \n", dingText)
 	return object{"msgtype": "markdown", "markdown": object{"title": truncateRunes(a.heading(), maxCardTitle), "text": text}}
 }
 
 // slackEscape escapes the characters Slack's mrkdwn gives a meaning to.
 var slackEscape = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
+
+// slackLimit never splits an entity inserted by slackEscape.
+func slackLimit(s string, n int) string {
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	cut := strings.TrimSuffix(truncateRunes(s, n), "…")
+	if i := strings.LastIndexByte(cut, '&'); i >= 0 && !strings.Contains(cut[i:], ";") {
+		cut = cut[:i]
+	}
+	return cut + "…"
+}
 
 func slackText(kind, s string) object { return object{"type": kind, "text": s} }
 
@@ -432,12 +464,12 @@ func slackText(kind, s string) object { return object{"type": kind, "text": s} }
 func slack(a Alert) any {
 	blocks := []any{object{"type": "header", "text": slackText("plain_text", truncateRunes(a.heading(), maxHeader))}}
 	if b := a.body(); b != "" {
-		blocks = append(blocks, object{"type": "section", "text": slackText("mrkdwn", truncateRunes(slackEscape.Replace(b), maxSection))})
+		blocks = append(blocks, object{"type": "section", "text": slackText("mrkdwn", slackLimit(slackEscape.Replace(b), maxSection))})
 	}
 	for chunk := range slices.Chunk(a.Fields, maxFields) {
 		var fields []any
 		for _, f := range chunk {
-			fields = append(fields, slackText("mrkdwn", truncateRunes("*"+slackEscape.Replace(f.Name)+"*\n"+slackEscape.Replace(f.Value), maxField)))
+			fields = append(fields, slackText("mrkdwn", slackLimit("*"+slackEscape.Replace(f.Name)+"*\n"+slackEscape.Replace(f.Value), maxField)))
 		}
 		blocks = append(blocks, object{"type": "section", "fields": fields})
 	}
@@ -451,5 +483,5 @@ func slack(a Alert) any {
 		context += " · " + fn
 	}
 	blocks = append(blocks, object{"type": "context", "elements": []any{slackText("mrkdwn", context)}})
-	return object{"text": truncateRunes(slackEscape.Replace(a.fallback()), maxSection), "blocks": blocks}
+	return object{"text": slackLimit(slackEscape.Replace(a.fallback()), maxSection), "blocks": blocks}
 }

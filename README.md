@@ -21,7 +21,11 @@ hail calls out to someone when something happens. It delivers webhooks from a Go
   <img src="https://images.luminyra.dev/luminyra/github/hail/cover-v4.webp" alt="A ringing handbell sends a sequence of echoes across the page." width="640">
 </p>
 
-Bot Markdown escapes alert text and fields. Links must be HTTP or HTTPS URLs. Alertmanager receivers require a bearer token unless `AllowUnauthenticated` is true.
+## Upgrade order
+
+1. Run the new Queue.CreateTables or apply Queue.Schema to every queue **before starting the new binary**. It adds dead_letter_pending (BOOLEAN NOT NULL DEFAULT false). Existing rows need no manual changes.
+2. Configure Receiver.Token for Alertmanager and send the matching bearer token. Only explicit AllowUnauthenticated permits an empty token.
+3. Roll out the new workers. A failed dead-letter hook retries separately from the webhook.
 
 ## Contents
 
@@ -219,6 +223,12 @@ Package `github.com/luminyra/hail/bot` sends alerts for people to the incoming w
 | `WeCom` | markdown, the status in `warning`, `comment` or `info` color |
 | `DingTalk` | markdown, with the heading as the title notifications show |
 | `Slack` | Block Kit (header, section, fields, a button, context) with the alert in one line as the plain `text` fallback |
+
+Invalid links are omitted with a warning. Supply an absolute HTTP or HTTPS URL. The warning omits the URL. Markdown text uses full-width brackets, parentheses, angle brackets, stars and backticks on WeCom, DingTalk and Feishu. WeCom also neutralizes hash marks, DingTalk hash marks and underscores, and Feishu underscores and tildes. Slack encodes ampersands and angle brackets as complete entities. Plain-text titles and buttons use native fields. Overlong Markdown links are omitted as a unit.
+
+To check rendering on a real bot, export HAIL_BOT_URL and optionally HAIL_BOT_SECRET in a private shell. Run the following once per format (wecom, dingtalk, feishu or slack). This sends one live sample.
+
+    HAIL_SEND_SAMPLE=yes HAIL_BOT_FORMAT=wecom go test -count=1 -run '^TestLiveBotSample$' ./bot
 
 Feishu's international edition, Lark (`open.larksuite.com`), takes the same messages: use `Feishu` for both. Messages are cut to what the bots take, such as WeCom's 4096 bytes of markdown and Slack's 150-character header, at a character boundary.
 
