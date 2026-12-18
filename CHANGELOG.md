@@ -6,6 +6,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-18
+
+Released as `v0.8.1`.
+
 ### Changed
 
 - Requires trans v0.7.0 and refuses internal addresses with its `trans/client` guard; `errors.Is(err, client.ErrBlocked)` replaces `trans.ErrBlocked` for a blocked delivery.
