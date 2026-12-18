@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/luminyra/resil"
 	"github.com/luminyra/trans"
 )
 
@@ -29,6 +30,9 @@ type StatusError struct {
 	Code int
 	// RetryAfter is the wait the Retry-After header asked for, if any.
 	RetryAfter time.Duration
+	// retryAfterGiven records a valid Retry-After header, which may ask
+	// for no wait at all.
+	retryAfterGiven bool
 	// Body is the start of the answer, up to Sender.MaxResponse bytes. It
 	// is not part of Error, since the receiver wrote it.
 	Body []byte
@@ -47,7 +51,7 @@ func (e *StatusError) Throttled() bool {
 	case http.StatusTooManyRequests, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
 		return true
 	}
-	return e.RetryAfter > 0
+	return e.RetryAfter > 0 || e.retryAfterGiven
 }
 
 // Sender posts deliveries over HTTP, signed as Standard Webhooks describes.
@@ -144,24 +148,8 @@ func (s *Sender) Send(ctx context.Context, d Delivery) error {
 		}
 		return nil
 	}
-	return &StatusError{Code: resp.StatusCode, RetryAfter: retryAfter(resp.Header.Get("Retry-After"), now()), Body: body}
-}
-
-// retryAfter reads a Retry-After header, in seconds or as an HTTP date.
-func retryAfter(v string, now time.Time) time.Duration {
-	if v == "" {
-		return 0
-	}
-	if secs, err := strconv.ParseInt(v, 10, 64); err == nil {
-		if secs <= 0 {
-			return 0
-		}
-		return time.Duration(min(secs, int64(maxRetryAfter/time.Second))) * time.Second
-	}
-	if at, err := http.ParseTime(v); err == nil && at.After(now) {
-		return min(at.Sub(now), maxRetryAfter)
-	}
-	return 0
+	wait, given := resil.ParseRetryAfter(resp.Header.Get("Retry-After"), now())
+	return &StatusError{Code: resp.StatusCode, RetryAfter: min(wait, maxRetryAfter), retryAfterGiven: given, Body: body}
 }
 
 // maxRetryAfter bounds a Retry-After header, which the dispatcher caps

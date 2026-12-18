@@ -5,7 +5,7 @@ go 1.27
 require (
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/luminyra/hail v0.0.0
-	github.com/luminyra/resil v0.6.1
+	github.com/luminyra/resil v0.7.0
 )
 
 require (

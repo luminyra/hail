@@ -84,7 +84,10 @@ func TestSenderClassifiesAnswers(t *testing.T) {
 		{status: http.StatusBadGateway, retryAfter: "soon", throttled: true},
 		{status: http.StatusGatewayTimeout, retryAfter: "-5", throttled: true},
 		{status: http.StatusBadRequest, retryAfter: "99999999999", wait: maxRetryAfter, throttled: true},
-		{status: http.StatusBadRequest, retryAfter: now.Add(-time.Hour).Format(http.TimeFormat)},
+		{status: http.StatusBadRequest, retryAfter: now.Add(-time.Hour).Format(http.TimeFormat), throttled: true},
+		{status: http.StatusBadRequest, retryAfter: "0", throttled: true},
+		{status: http.StatusBadRequest, retryAfter: "+5"},
+		{status: http.StatusBadRequest, retryAfter: " 30 ", wait: 30 * time.Second, throttled: true},
 	}
 	for _, tc := range cases {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
