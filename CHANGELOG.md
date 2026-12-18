@@ -6,6 +6,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-18
+
+Released as `v0.8.0`.
+
 ### Changed
 
 - `Sender` reads `Retry-After` with `resil.ParseRetryAfter` from resil v0.7.0, still capped at seven days. A valid header that asks for no wait, `0` or a past date, now makes `StatusError.Throttled` true, as its documentation says; delay-seconds must be plain digits, so `+5` is ignored.
