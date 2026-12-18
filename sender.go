@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/luminyra/resil"
-	"github.com/luminyra/trans"
+	"github.com/luminyra/trans/client"
 )
 
 // DefaultTimeout is how long an endpoint has to answer an attempt, within
@@ -60,7 +60,7 @@ func (e *StatusError) Throttled() bool {
 type Sender struct {
 	// Client sends the requests. Nil means a client that refuses
 	// loopback, private, link-local and other internal addresses with a
-	// github.com/luminyra/trans Guard, against server-side request forgery,
+	// github.com/luminyra/trans/client Guard, against server-side request forgery,
 	// and follows no redirect, since a redirect is no acceptance and
 	// following one would carry the signed payload wherever it points. A
 	// Client given here, such as one for endpoints on a private network,
@@ -89,7 +89,7 @@ type Sender struct {
 // own URLs, follows no redirect, and keeps connections to an endpoint for
 // the next round rather than opening them anew.
 var defaultClient = func() *http.Client {
-	guard, _ := trans.NewGuard(trans.GuardConfig{MaxRedirects: -1}) // a valid config
+	guard, _ := client.NewGuard(client.GuardConfig{MaxRedirects: -1}) // a valid config
 	base := http.DefaultTransport.(*http.Transport).Clone()
 	base.MaxIdleConnsPerHost = DefaultInFlight
 	return guard.Client(base)

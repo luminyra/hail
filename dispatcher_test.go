@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"github.com/luminyra/resil"
-	"github.com/luminyra/trans"
+	"github.com/luminyra/trans/client"
 )
 
 // syncBuffer is a bytes.Buffer the dispatcher may write while a test reads.
@@ -532,7 +532,7 @@ func TestDispatcherSendsWithAGuardedSenderByDefault(t *testing.T) {
 	}
 	defer func() { _ = d.Close() }()
 	eventually(t, "the refusal", func() bool { return len(h.out.of(Failed)) == 1 })
-	if err := h.out.of(Failed)[0].Err; !errors.Is(err, trans.ErrBlocked) || got.Load() != 0 {
+	if err := h.out.of(Failed)[0].Err; !errors.Is(err, client.ErrBlocked) || got.Load() != 0 {
 		t.Fatal(err)
 	}
 }

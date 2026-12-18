@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/luminyra/hail"
-	"github.com/luminyra/trans"
+	"github.com/luminyra/trans/client"
 )
 
 // A sender signs a webhook, and the receiver verifies it with the same
@@ -151,7 +151,7 @@ func ExampleDispatcher() {
 	}
 }
 
-// A Sender without a Client refuses internal addresses. A trans.Guard
+// A Sender without a Client refuses internal addresses. A client.Guard
 // provides the client; this one allows 127.0.0.0/8, so that the receiver of
 // the example can listen on the loopback address.
 func ExampleGuard() {
@@ -165,7 +165,7 @@ func ExampleGuard() {
 		Endpoint: hail.Endpoint{URL: receiver.URL, Secrets: []hail.Secret{hail.NewSecret()}},
 	}
 
-	guard, err := trans.NewGuard(trans.GuardConfig{
+	guard, err := client.NewGuard(client.GuardConfig{
 		Allow: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")},
 	})
 	if err != nil {
@@ -175,12 +175,12 @@ func ExampleGuard() {
 	fmt.Println(sender.Send(ctx, delivery))
 
 	// The same endpoint, with no allowance, is refused before any connection.
-	strict, err := trans.NewGuard(trans.GuardConfig{})
+	strict, err := client.NewGuard(client.GuardConfig{})
 	if err != nil {
 		log.Fatal(err)
 	}
 	err = (&hail.Sender{Client: strict.Client(nil)}).Send(ctx, delivery)
-	fmt.Println(errors.Is(err, trans.ErrBlocked))
+	fmt.Println(errors.Is(err, client.ErrBlocked))
 	// Output:
 	// received msg_1
 	// <nil>

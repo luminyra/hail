@@ -3,14 +3,13 @@ package hail
 import (
 	"context"
 	"errors"
+	"github.com/luminyra/trans/client"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/luminyra/trans"
 )
 
 // local reaches the test servers on the loopback address, which the
@@ -23,7 +22,7 @@ func TestSenderRefusesInternalAddressesByDefault(t *testing.T) {
 	defer server.Close()
 	for _, url := range []string{server.URL, "http://169.254.169.254/latest/meta-data", "http://[::1]:1/"} {
 		err := (&Sender{}).Send(t.Context(), Delivery{Endpoint: Endpoint{URL: url, Secrets: []Secret{NewSecret()}}})
-		if !errors.Is(err, trans.ErrBlocked) {
+		if !errors.Is(err, client.ErrBlocked) {
 			t.Fatalf("%s: %v", url, err)
 		}
 	}
