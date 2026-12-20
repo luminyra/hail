@@ -6,6 +6,14 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-12-21
+
+Released as `v0.9.2`.
+
+### Changed
+
+- Retract `v0.9.0`: it stopped retrying misconfigured endpoints and DingTalk signing failures, contrary to the documented behavior; use v0.9.1 or later.
+
 ## [0.9.1] - 2026-12-20
 
 Released as `v0.9.1`.
