@@ -3,13 +3,15 @@ package hail
 import (
 	"context"
 	"errors"
-	"github.com/luminyra/trans/client"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/luminyra/resil"
+	"github.com/luminyra/trans/client"
 )
 
 // local reaches the test servers on the loopback address, which the
@@ -117,12 +119,22 @@ func TestSenderRefusesWhatItCannotSend(t *testing.T) {
 	s := &Sender{}
 	ctx := t.Context()
 	secret := []Secret{NewSecret()}
-	if err := s.Send(ctx, Delivery{Endpoint: Endpoint{URL: "https://example.test"}}); !errors.Is(err, ErrNoSecret) {
-		t.Fatal(err)
+	for _, tc := range []struct {
+		secrets []Secret
+		want    error
+	}{
+		{nil, ErrNoSecret},
+		{[]Secret{{}}, ErrNoSecret},
+		{[]Secret{NewSecret(), Secret("short")}, ErrSecretTooShort},
+	} {
+		err := s.Send(ctx, Delivery{Endpoint: Endpoint{URL: "https://example.test", Secrets: tc.secrets}})
+		if !errors.Is(err, tc.want) || !resil.IsStop(err) {
+			t.Fatalf("%v: %v", tc.secrets, err)
+		}
 	}
 	for _, url := range []string{"", "ftp://example.test", "https://", "::bad", "http://example.test/\x7f"} {
 		err := s.Send(ctx, Delivery{Endpoint: Endpoint{URL: url, Secrets: secret}})
-		if err == nil || strings.Contains(err.Error(), "example") {
+		if !errors.Is(err, ErrEndpointURL) || !resil.IsStop(err) || strings.Contains(err.Error(), "example") {
 			t.Fatalf("%q: %v", url, err)
 		}
 	}

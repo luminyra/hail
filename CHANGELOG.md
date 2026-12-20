@@ -6,6 +6,20 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-20
+
+Released as `v0.9.0`.
+
+### Changed
+
+- `Verify`, `Verifier.Verify` and `Sender.Send` refuse an empty secret, or one shorter than `MinSecretLen`, with `ErrNoSecret` or `ErrSecretTooShort`, even beside a valid one. Before, a secret left unset, as by a missing environment variable, made the HMAC key empty, and anyone could sign a webhook that verified.
+- `Sender.Send` marks a configuration error with `resil.Stop`: no or bad secrets, and an unusable endpoint URL, which now matches the new `ErrEndpointURL`. The event is given up at once rather than retried until its lifetime ends. `bot.Sender` does the same for a DingTalk URL it cannot sign.
+
+### Fixed
+
+- `internal/integration` requires trans v0.7.0 like the root module, so `make integration` runs again with `GOWORK=off`. `make tidy` and `make vet` now cover it, so CI catches a stale integration module.
+- Dispatcher tests that proved nothing more was sent by sleeping run in `testing/synctest` bubbles.
+
 ## [0.8.1] - 2026-12-18
 
 Released as `v0.8.1`.

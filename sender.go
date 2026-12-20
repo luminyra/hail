@@ -85,6 +85,10 @@ type Sender struct {
 	Accept func(resp *http.Response, body []byte) error
 }
 
+// ErrEndpointURL reports an endpoint URL that is not an absolute http or
+// https URL. Send marks it with resil.Stop, since a retry cannot fix it.
+var ErrEndpointURL = errors.New("hail: unusable endpoint URL")
+
 // defaultClient refuses internal addresses, since tenants may choose their
 // own URLs, follows no redirect, and keeps connections to an endpoint for
 // the next round rather than opening them anew.
@@ -98,22 +102,26 @@ var defaultClient = func() *http.Client {
 // Send posts the event's payload to the endpoint's URL, signed by each of
 // its secrets as of now, so that a receiver can refuse a recorded request
 // replayed later. It succeeds for a 2xx answer that Accept, if set, does
-// not refuse, and returns a *StatusError for any other answer. The URL stays out of every error, since it may carry a
-// credential of the receiver's.
+// not refuse, and returns a *StatusError for any other answer. The URL stays
+// out of every error, since it may carry a credential of the receiver's.
+//
+// An endpoint without secrets, with an empty secret or one shorter than
+// MinSecretLen, or with an unusable URL fails with an error marked with
+// resil.Stop, since retrying cannot fix the configuration.
 func (s *Sender) Send(ctx context.Context, d Delivery) error {
 	ep := d.Endpoint
-	if len(ep.Secrets) == 0 {
-		return ErrNoSecret
+	if err := checkSecrets(ep.Secrets); err != nil {
+		return resil.Stop(err)
 	}
 	target, err := url.Parse(ep.URL)
 	if err != nil || target.Scheme != "http" && target.Scheme != "https" || target.Host == "" {
-		return errors.New("hail: unusable endpoint URL")
+		return resil.Stop(ErrEndpointURL)
 	}
 	ctx, cancel := context.WithTimeout(ctx, cmp.Or(s.Timeout, DefaultTimeout))
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target.String(), bytes.NewReader(d.Event.Payload))
 	if err != nil {
-		return errors.New("hail: unusable endpoint URL")
+		return resil.Stop(ErrEndpointURL)
 	}
 	for name, values := range ep.Header {
 		req.Header[http.CanonicalHeaderKey(name)] = values

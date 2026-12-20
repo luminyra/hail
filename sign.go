@@ -99,6 +99,24 @@ func ParseSecret(s string) (Secret, error) {
 	return key, nil
 }
 
+// checkSecrets refuses an empty list and any secret too short to be a key,
+// above all an empty one, with which anyone could sign: a secret left unset
+// in the environment must not verify or sign a webhook.
+func checkSecrets(secrets []Secret) error {
+	if len(secrets) == 0 {
+		return ErrNoSecret
+	}
+	for _, s := range secrets {
+		switch {
+		case len(s) == 0:
+			return ErrNoSecret
+		case len(s) < MinSecretLen:
+			return errs.Wrap(ErrSecretTooShort, fmt.Sprintf("hail: secret has %d bytes, want at least %d", len(s), MinSecretLen))
+		}
+	}
+	return nil
+}
+
 // MustParseSecret is ParseSecret for secrets known to be valid, such as in
 // tests. It panics on an error.
 func MustParseSecret(s string) Secret {
@@ -177,8 +195,8 @@ type Verifier struct {
 // signatures are compared in constant time. Use the ID, which is the same on
 // every retry, to drop a webhook already handled.
 func (v Verifier) Verify(h http.Header, payload []byte) error {
-	if len(v.Secrets) == 0 {
-		return ErrNoSecret
+	if err := checkSecrets(v.Secrets); err != nil {
+		return err
 	}
 	id, stamp, sigs := h.Get(HeaderID), h.Get(HeaderTimestamp), h.Get(HeaderSignature)
 	if id == "" || stamp == "" || sigs == "" {

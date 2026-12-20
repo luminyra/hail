@@ -118,6 +118,28 @@ func TestVerifyReferenceCases(t *testing.T) {
 	}
 }
 
+// A secret left unset, as by a missing environment variable, must not let
+// anyone forge a webhook signed with the empty key.
+func TestVerifyRefusesEmptyAndShortSecrets(t *testing.T) {
+	for _, tc := range []struct {
+		secret Secret
+		want   error
+	}{
+		{nil, ErrNoSecret},
+		{Secret(""), ErrNoSecret},
+		{Secret("short"), ErrSecretTooShort},
+	} {
+		h := http.Header{}
+		SetHeaders(h, "id", time.Now(), []byte("forged"), tc.secret)
+		if err := Verify(h, []byte("forged"), tc.secret); !errors.Is(err, tc.want) {
+			t.Errorf("%d-byte secret: %v", len(tc.secret), err)
+		}
+		if err := Verify(h, []byte("forged"), NewSecret(), tc.secret); !errors.Is(err, tc.want) {
+			t.Errorf("%d-byte secret beside a good one: %v", len(tc.secret), err)
+		}
+	}
+}
+
 func TestVerifyWithRotatedSecrets(t *testing.T) {
 	old, current := NewSecret(), NewSecret()
 	h := http.Header{}

@@ -1,9 +1,11 @@
 GO ?= go
 COVER_MIN ?= 95
 COUNT ?= 10
-# internal/integration is a separate module with the PostgreSQL driver for
-# make integration; it is not part of the checks.
+# MODULES are tested and covered. internal/integration is a separate module
+# with the PostgreSQL driver for make integration: its tests need a database,
+# so it is tidied and vetted with the rest but run only by make integration.
 MODULES := .
+ALL_MODULES := $(MODULES) internal/integration
 export GOWORK := off
 
 .DEFAULT_GOAL := help
@@ -16,6 +18,10 @@ define in_modules
 	@set -e; for module in $(MODULES); do (cd "$$module" && $(1)); done
 endef
 
+define in_all_modules
+	@set -e; for module in $(ALL_MODULES); do (cd "$$module" && $(1)); done
+endef
+
 fmt: ## Format Go files
 	gofmt -w .
 
@@ -25,10 +31,10 @@ fmt-check: ## Check formatting
 TIDY = GOWORK=off $(GO) mod tidy -diff
 
 tidy: ## Verify module metadata against the selected dependencies
-	$(call in_modules,$(TIDY))
+	$(call in_all_modules,$(TIDY))
 
 vet: ## Run static analysis in every module
-	$(call in_modules,$(GO) vet ./...)
+	$(call in_all_modules,$(GO) vet ./...)
 
 fix: ## Fail if go fix would change a file in any module (the CI gate)
 	@status=0; for mod in $$(find . -name go.mod -not -path './.git/*' | sort); do \
@@ -47,7 +53,7 @@ cover: ## Verify coverage with randomized race tests in each module
 		$(GO) tool cover -func="$$tmp/cover" | awk -v min="$(COVER_MIN)" '/^total:/ { print; exit ($$NF+0 < min) }'); done
 
 vuln: ## Scan for reachable vulnerabilities
-	$(call in_modules,govulncheck ./...)
+	$(call in_all_modules,govulncheck ./...)
 
 
 check: fmt-check tidy vet fix cover ## Run the repository checks

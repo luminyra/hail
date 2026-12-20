@@ -103,7 +103,7 @@ http.HandleFunc("POST /hooks", func(w http.ResponseWriter, r *http.Request) {
 
 `Sign(id, at, payload, secrets...)` returns the `webhook-signature` value: `v1,` and the base64 HMAC-SHA256 of `id.timestamp.payload`, once per secret, separated by spaces. `SetHeaders` sets `webhook-id`, `webhook-timestamp` and `webhook-signature` on an `http.Header`.
 
-`Verify(header, payload, secrets...)` accepts a request if any `v1` signature matches any secret, compared in constant time, and its timestamp is within five minutes of now. `Verifier` sets the tolerance (negative turns the check off), the clock and `MaxBody` for `VerifyRequest`, which reads the body, verifies it and leaves `r.Body` readable again. Errors match `ErrMissingHeaders`, `ErrInvalidHeaders`, `ErrTooOld`, `ErrTooNew`, `ErrNoMatch`, `ErrBodyTooLarge` or `ErrNoSecret`.
+`Verify(header, payload, secrets...)` accepts a request if any `v1` signature matches any secret, compared in constant time, and its timestamp is within five minutes of now. `Verifier` sets the tolerance (negative turns the check off), the clock and `MaxBody` for `VerifyRequest`, which reads the body, verifies it and leaves `r.Body` readable again. It refuses to verify without secrets, or with an empty secret or one under `MinSecretLen`, with `ErrNoSecret` or `ErrSecretTooShort`, so that a secret left unset in the environment cannot let anyone sign. Errors match `ErrMissingHeaders`, `ErrInvalidHeaders`, `ErrTooOld`, `ErrTooNew`, `ErrNoMatch`, `ErrBodyTooLarge`, `ErrNoSecret` or `ErrSecretTooShort`.
 
 A `Secret` is shown to receivers as `whsec_` and base64: `NewSecret` makes 32 random bytes, `Encode` serializes, `ParseSecret` reads with or without the prefix and refuses a secret under `MinSecretLen`, 16 bytes once decoded, with an error matching `ErrSecretTooShort` (code `HAIL_SECRET_TOO_SHORT`), or an empty one with `ErrNoSecret`. `String` and `LogValue` print `whsec_***`, so a secret logged by mistake stays secret. Give each endpoint its own.
 
@@ -142,7 +142,7 @@ A tenant has one endpoint. To fan out to several endpoints, make each one a tena
 | `Extract` | none | Turns an event's headers into the context of its attempt |
 | `Logger` | `slog.Default()` | Failures, warnings and dropped events, never payloads |
 
-`Sender` posts with `Content-Type: application/json` and `User-Agent: hail` unless told otherwise, reads at most `MaxResponse` (4 KiB) of the answer, and keeps the URL out of its errors, since it may carry a credential. A 2xx answer is an acceptance, unless `Accept` refuses it: set `Accept` for receivers that answer 200 with an error code in the body, as many chat bot webhooks do. Any other answer is a `*StatusError` with the code, the `Retry-After` wait and the start of the body.
+`Sender` posts with `Content-Type: application/json` and `User-Agent: hail` unless told otherwise, reads at most `MaxResponse` (4 KiB) of the answer, and keeps the URL out of its errors, since it may carry a credential. A 2xx answer is an acceptance, unless `Accept` refuses it: set `Accept` for receivers that answer 200 with an error code in the body, as many chat bot webhooks do. Any other answer is a `*StatusError` with the code, the `Retry-After` wait and the start of the body. An endpoint it cannot send to, without secrets, with an empty secret or one under `MinSecretLen`, or with a URL that is not absolute http or https (`ErrEndpointURL`), fails with an error marked with `resil.Stop`, so the event goes to the dead letter at once instead of being retried until its lifetime ends.
 
 ### Protect against server-side request forgery
 
@@ -248,7 +248,7 @@ e, err := bot.Event(ch.ID, ch.Format, bot.Alert{
 err = queue.Enqueue(ctx, tx, e)
 ```
 
-`bot.Event` renders the alert and records its format in the event's headers, which are stored and not sent. `bot.Endpoint(url, format, secret)` checks the URL and secret and returns the `hail.Endpoint`: `Standard` requires a `whsec_` secret; Feishu and DingTalk take the signing secret of a bot that has one; WeCom and Slack take none, since their URL is the credential. `bot.Sender` wraps a `hail.Sender`, whose `Client`, `Timeout`, `UserAgent` and `Now` apply to every format. At each attempt it signs a Feishu message (`timestamp` and `sign` in the body) or a DingTalk URL (`timestamp` and `sign` in the query), so a retry hours later still carries a fresh signature, and it fails a 200 from Feishu, WeCom or DingTalk whose body has a nonzero `code`, `StatusCode` or `errcode` (`bot.Accept`, a `*bot.CodeError`), so that a refused or throttled message is retried like a 5xx. `Sender.Post` sends one event at once, such as a test message. `SignFeishu`, `SignDingTalk` and `Accept` are exported for senders of their own.
+`bot.Event` renders the alert and records its format in the event's headers, which are stored and not sent. `bot.Endpoint(url, format, secret)` checks the URL and secret and returns the `hail.Endpoint`: `Standard` requires a `whsec_` secret; Feishu and DingTalk take the signing secret of a bot that has one; WeCom and Slack take none, since their URL is the credential. `bot.Sender` wraps a `hail.Sender`, whose `Client`, `Timeout`, `UserAgent` and `Now` apply to every format. At each attempt it signs a Feishu message (`timestamp` and `sign` in the body) or a DingTalk URL (`timestamp` and `sign` in the query), so a retry hours later still carries a fresh signature (a payload or URL it cannot sign is given up at once with `resil.Stop`), and it fails a 200 from Feishu, WeCom or DingTalk whose body has a nonzero `code`, `StatusCode` or `errcode` (`bot.Accept`, a `*bot.CodeError`), so that a refused or throttled message is retried like a 5xx. `Sender.Post` sends one event at once, such as a test message. `SignFeishu`, `SignDingTalk` and `Accept` are exported for senders of their own.
 
 Bot URLs carry credentials. `bot.Redact(url)` shows only the scheme and host, such as `https://qyapi.weixin.qq.com/…`, for logs and APIs; no error of the package includes a URL or a secret, and the signing secret stays in the `hail.Endpoint`'s masked `Secret`.
 
@@ -313,7 +313,7 @@ The rounds go on while events are due. A round in which the endpoint accepts not
 | Create tables | `Schema`, `Queue.Schema`, `Queue.CreateTables`, `DefaultTable` |
 | Find endpoints | `Resolver`, `ResolverFunc`, `Endpoint`, `ErrNoEndpoint` |
 | Deliver | `NewDispatcher`, `DispatcherConfig`, `Dispatcher.Start`, `Wait`, `Shutdown`, `Close`, `Sweep` |
-| Send over HTTP | `Sender`, `StatusError`, `Handler`, `Middleware`, `Delivery` |
+| Send over HTTP | `Sender`, `StatusError`, `ErrEndpointURL`, `Handler`, `Middleware`, `Delivery` |
 | Observe | `Outcome`, `Result`, `DispatcherConfig.OnOutcome`, `DeadLetter`, `Gone` |
 | Alert chat bots | `bot.Alert`, `bot.Format`, `bot.ParseFormat`, `bot.Severity`, `bot.ParseSeverity`, `bot.Field`, `bot.Render`, `bot.Event`, `bot.Endpoint`, `bot.Sender`, `bot.Accept`, `bot.CodeError`, `bot.SignFeishu`, `bot.SignDingTalk`, `bot.Redact` |
 | Receive Alertmanager alerts | `alertmanager.Receiver`, `alertmanager.Target`, `alertmanager.Parse`, `alertmanager.Message`, `alertmanager.Group`, `alertmanager.Single` |

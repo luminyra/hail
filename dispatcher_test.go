@@ -14,6 +14,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/luminyra/resil"
@@ -200,34 +201,37 @@ func TestDispatcherKeepsKeyOrderThroughRetries(t *testing.T) {
 // An endpoint that accepts nothing of a round is left alone, for longer each
 // round in a row, and the events not tried keep their attempts.
 func TestDispatcherLeavesAFailingEndpointAlone(t *testing.T) {
-	h := newHarness(t)
-	h.rec.answer = func(context.Context, Delivery) error { return &StatusError{Code: 500} }
-	for range 20 {
-		h.store.add(ev("t", "", "x"))
-	}
-	h.start(DispatcherConfig{InFlight: 4, Retry: resil.Retry{Delay: time.Hour}})
-	eventually(t, "a round", func() bool { return len(h.out.of(Failed)) == 4 })
-	eventually(t, "the strike", func() bool { l, _ := h.store.lease("t"); return l.strikes == 1 })
-	time.Sleep(30 * time.Millisecond)
-	if n := h.rec.calls.Load(); n != 4 {
-		t.Fatalf("%d attempts", n)
-	}
-	l, _ := h.store.lease("t")
-	if time.Until(l.expires) < 50*time.Minute {
-		t.Fatalf("left alone until %v", l.expires)
-	}
-	tried := 0
-	for _, e := range h.store.snapshot() {
-		if e.attempts > 0 {
-			tried++
-			if e.lastErr != "hail: endpoint answered 500" || time.Until(e.due) < 50*time.Minute {
-				t.Fatalf("%+v", e)
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t)
+		h.rec.answer = func(context.Context, Delivery) error { return &StatusError{Code: 500} }
+		for range 20 {
+			h.store.add(ev("t", "", "x"))
+		}
+		h.start(DispatcherConfig{InFlight: 4, Retry: resil.Retry{Delay: time.Hour}})
+		eventually(t, "a round", func() bool { return len(h.out.of(Failed)) == 4 })
+		eventually(t, "the strike", func() bool { l, _ := h.store.lease("t"); return l.strikes == 1 })
+		time.Sleep(30 * time.Millisecond)
+		synctest.Wait()
+		if n := h.rec.calls.Load(); n != 4 {
+			t.Fatalf("%d attempts", n)
+		}
+		l, _ := h.store.lease("t")
+		if time.Until(l.expires) < 50*time.Minute {
+			t.Fatalf("left alone until %v", l.expires)
+		}
+		tried := 0
+		for _, e := range h.store.snapshot() {
+			if e.attempts > 0 {
+				tried++
+				if e.lastErr != "hail: endpoint answered 500" || time.Until(e.due) < 50*time.Minute {
+					t.Fatalf("%+v", e)
+				}
 			}
 		}
-	}
-	if tried != 4 || !strings.Contains(h.logs.String(), "webhook not accepted") {
-		t.Fatalf("%d tried, logged %s", tried, h.logs.String())
-	}
+		if tried != 4 || !strings.Contains(h.logs.String(), "webhook not accepted") {
+			t.Fatalf("%d tried, logged %s", tried, h.logs.String())
+		}
+	})
 }
 
 func TestDispatcherStrikesGrow(t *testing.T) {
@@ -390,22 +394,25 @@ func TestDispatcherResolverFailureIsNoAttempt(t *testing.T) {
 func TestDispatcherDoesNotHammerOnUnrecordedOutcomes(t *testing.T) {
 	for _, method := range []string{"remove", "postpone"} {
 		t.Run(method, func(t *testing.T) {
-			h := newHarness(t)
-			h.rec.answer = func(context.Context, Delivery) error {
-				if method == "postpone" {
-					return errors.New("down")
+			synctest.Test(t, func(t *testing.T) {
+				h := newHarness(t)
+				h.rec.answer = func(context.Context, Delivery) error {
+					if method == "postpone" {
+						return errors.New("down")
+					}
+					return nil
 				}
-				return nil
-			}
-			h.store.setFail(method, errors.New("refused"))
-			h.store.add(ev("t", "ada", "x"))
-			h.start(DispatcherConfig{Retry: resil.Retry{Delay: time.Hour}})
-			eventually(t, "the attempt", func() bool { return h.rec.calls.Load() == 1 })
-			time.Sleep(30 * time.Millisecond)
-			if n := h.rec.calls.Load(); n != 1 {
-				t.Fatalf("sent %d times", n)
-			}
-			eventually(t, "the log", func() bool { return strings.Contains(h.logs.String(), "cannot send webhooks") })
+				h.store.setFail(method, errors.New("refused"))
+				h.store.add(ev("t", "ada", "x"))
+				h.start(DispatcherConfig{Retry: resil.Retry{Delay: time.Hour}})
+				eventually(t, "the attempt", func() bool { return h.rec.calls.Load() == 1 })
+				time.Sleep(30 * time.Millisecond)
+				synctest.Wait()
+				if n := h.rec.calls.Load(); n != 1 {
+					t.Fatalf("sent %d times", n)
+				}
+				eventually(t, "the log", func() bool { return strings.Contains(h.logs.String(), "cannot send webhooks") })
+			})
 		})
 	}
 }
@@ -464,28 +471,31 @@ func TestDispatcherStopsWithoutItsLease(t *testing.T) {
 }
 
 func TestDispatcherBoundsTenants(t *testing.T) {
-	h := newHarness(t)
-	var inFlight, most atomic.Int32
-	release := make(chan struct{})
-	h.rec.answer = func(context.Context, Delivery) error {
-		n := inFlight.Add(1)
-		defer inFlight.Add(-1)
-		for old := most.Load(); n > old && !most.CompareAndSwap(old, n); old = most.Load() {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t)
+		var inFlight, most atomic.Int32
+		release := make(chan struct{})
+		h.rec.answer = func(context.Context, Delivery) error {
+			n := inFlight.Add(1)
+			defer inFlight.Add(-1)
+			for old := most.Load(); n > old && !most.CompareAndSwap(old, n); old = most.Load() {
+			}
+			<-release
+			return nil
 		}
-		<-release
-		return nil
-	}
-	for _, tenant := range []string{"a", "b", "c"} {
-		h.store.add(ev(tenant, "", tenant))
-	}
-	h.start(DispatcherConfig{Tenants: 2})
-	eventually(t, "two at work", func() bool { return inFlight.Load() == 2 })
-	time.Sleep(20 * time.Millisecond)
-	close(release)
-	eventually(t, "all three", func() bool { return len(h.rec.got()) == 3 })
-	if most.Load() != 2 {
-		t.Fatalf("%d at once", most.Load())
-	}
+		for _, tenant := range []string{"a", "b", "c"} {
+			h.store.add(ev(tenant, "", tenant))
+		}
+		h.start(DispatcherConfig{Tenants: 2})
+		eventually(t, "two at work", func() bool { return inFlight.Load() == 2 })
+		time.Sleep(20 * time.Millisecond)
+		synctest.Wait()
+		close(release)
+		eventually(t, "all three", func() bool { return len(h.rec.got()) == 3 })
+		if most.Load() != 2 {
+			t.Fatalf("%d at once", most.Load())
+		}
+	})
 }
 
 func TestDispatcherMiddlewareOrder(t *testing.T) {
@@ -539,29 +549,31 @@ func TestDispatcherSendsWithAGuardedSenderByDefault(t *testing.T) {
 
 // Shutdown lets an attempt under way finish and be recorded.
 func TestDispatcherShutdownFinishesAttempts(t *testing.T) {
-	h := newHarness(t)
-	asked, release := make(chan struct{}, 1), make(chan struct{})
-	h.rec.answer = func(context.Context, Delivery) error {
-		asked <- struct{}{}
-		<-release
-		return nil
-	}
-	h.store.add(ev("t", "", "x"))
-	d := h.start(DispatcherConfig{})
-	<-asked
-	done := make(chan error, 1)
-	go func() { done <- d.Shutdown(t.Context()) }()
-	time.Sleep(10 * time.Millisecond)
-	close(release)
-	if err := <-done; err != nil {
-		t.Fatal(err)
-	}
-	if len(h.store.snapshot()) != 0 || len(h.out.of(Delivered)) != 1 {
-		t.Fatal("the attempt was not finished")
-	}
-	if err := d.Wait(); err != nil {
-		t.Fatal(err)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t)
+		asked, release := make(chan struct{}, 1), make(chan struct{})
+		h.rec.answer = func(context.Context, Delivery) error {
+			asked <- struct{}{}
+			<-release
+			return nil
+		}
+		h.store.add(ev("t", "", "x"))
+		d := h.start(DispatcherConfig{})
+		<-asked
+		done := make(chan error, 1)
+		go func() { done <- d.Shutdown(t.Context()) }()
+		synctest.Wait() // Shutdown is waiting for the attempt
+		close(release)
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		if len(h.store.snapshot()) != 0 || len(h.out.of(Delivered)) != 1 {
+			t.Fatal("the attempt was not finished")
+		}
+		if err := d.Wait(); err != nil {
+			t.Fatal(err)
+		}
+	})
 }
 
 // Stopping without time abandons the attempt under way, which does not
