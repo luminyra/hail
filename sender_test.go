@@ -128,13 +128,13 @@ func TestSenderRefusesWhatItCannotSend(t *testing.T) {
 		{[]Secret{NewSecret(), Secret("short")}, ErrSecretTooShort},
 	} {
 		err := s.Send(ctx, Delivery{Endpoint: Endpoint{URL: "https://example.test", Secrets: tc.secrets}})
-		if !errors.Is(err, tc.want) || !resil.IsStop(err) {
+		if !errors.Is(err, tc.want) || resil.IsStop(err) {
 			t.Fatalf("%v: %v", tc.secrets, err)
 		}
 	}
 	for _, url := range []string{"", "ftp://example.test", "https://", "::bad", "http://example.test/\x7f"} {
 		err := s.Send(ctx, Delivery{Endpoint: Endpoint{URL: url, Secrets: secret}})
-		if !errors.Is(err, ErrEndpointURL) || !resil.IsStop(err) || strings.Contains(err.Error(), "example") {
+		if !errors.Is(err, ErrEndpointURL) || resil.IsStop(err) || strings.Contains(err.Error(), "example") {
 			t.Fatalf("%q: %v", url, err)
 		}
 	}

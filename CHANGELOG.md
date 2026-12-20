@@ -6,6 +6,14 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-20
+
+Released as `v0.9.1`.
+
+### Fixed
+
+- `Sender.Send` and `bot.Sender` retry a misconfigured endpoint again, as documented, instead of marking the error with `resil.Stop` as v0.9.0 did: the resolver is asked each round, so an endpoint fixed there is served on the next one. Empty and short secrets are still refused, now retried like the other configuration errors, and an unusable URL still matches `ErrEndpointURL`.
+
 ## [0.9.0] - 2026-12-20
 
 Released as `v0.9.0`.

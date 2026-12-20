@@ -86,7 +86,7 @@ type Sender struct {
 }
 
 // ErrEndpointURL reports an endpoint URL that is not an absolute http or
-// https URL. Send marks it with resil.Stop, since a retry cannot fix it.
+// https URL.
 var ErrEndpointURL = errors.New("hail: unusable endpoint URL")
 
 // defaultClient refuses internal addresses, since tenants may choose their
@@ -106,22 +106,23 @@ var defaultClient = func() *http.Client {
 // out of every error, since it may carry a credential of the receiver's.
 //
 // An endpoint without secrets, with an empty secret or one shorter than
-// MinSecretLen, or with an unusable URL fails with an error marked with
-// resil.Stop, since retrying cannot fix the configuration.
+// MinSecretLen, or with an unusable URL fails before sending. Like any
+// failure it is retried, since the Resolver is asked again each round and a
+// fixed endpoint is served on the next one.
 func (s *Sender) Send(ctx context.Context, d Delivery) error {
 	ep := d.Endpoint
 	if err := checkSecrets(ep.Secrets); err != nil {
-		return resil.Stop(err)
+		return err
 	}
 	target, err := url.Parse(ep.URL)
 	if err != nil || target.Scheme != "http" && target.Scheme != "https" || target.Host == "" {
-		return resil.Stop(ErrEndpointURL)
+		return ErrEndpointURL
 	}
 	ctx, cancel := context.WithTimeout(ctx, cmp.Or(s.Timeout, DefaultTimeout))
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target.String(), bytes.NewReader(d.Event.Payload))
 	if err != nil {
-		return resil.Stop(ErrEndpointURL)
+		return ErrEndpointURL
 	}
 	for name, values := range ep.Header {
 		req.Header[http.CanonicalHeaderKey(name)] = values

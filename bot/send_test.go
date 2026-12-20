@@ -168,8 +168,8 @@ func TestSend(t *testing.T) {
 		}
 	}
 	if err := s.Post(t.Context(), hail.Endpoint{URL: "http://[::1", Secrets: []hail.Secret{hail.Secret("S")}},
-		hail.Event{Payload: []byte(`{}`), Headers: map[string]string{HeaderFormat: "dingtalk"}}); !resil.IsStop(err) {
-		t.Errorf("a bad DingTalk URL is retried: %v", err)
+		hail.Event{Payload: []byte(`{}`), Headers: map[string]string{HeaderFormat: "dingtalk"}}); err == nil || resil.IsStop(err) {
+		t.Errorf("a bad DingTalk URL, which the resolver may fix, is not retried: %v", err)
 	}
 	// The zero value posts too, with the default client and clock.
 	var zero Sender

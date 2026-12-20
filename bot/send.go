@@ -116,7 +116,7 @@ func (s *Sender) Send(ctx context.Context, d hail.Delivery) error {
 		case DingTalk:
 			u, err := SignDingTalk(d.Endpoint.URL, secret, now())
 			if err != nil {
-				return resil.Stop(err)
+				return err
 			}
 			d.Endpoint.URL = u
 		}
