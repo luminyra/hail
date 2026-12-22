@@ -3,6 +3,7 @@ package hail_test
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/luminyra/hail"
+	"github.com/luminyra/resil"
 	"github.com/luminyra/trans/client"
 )
 
@@ -94,6 +96,36 @@ func ExampleVerifier_VerifyRequest() {
 	// Output:
 	// handled {}
 	// 401 bad signature
+}
+
+// A Receiver is the handler of a webhook URL.
+func ExampleReceiver() {
+	secret := hail.NewSecret()
+	http.Handle("/hooks", &hail.Receiver{
+		Verifier: hail.Verifier{Secrets: []hail.Secret{secret}},
+		Handle: func(ctx context.Context, id string, body []byte) error {
+			var event struct {
+				Type string `json:"type"`
+			}
+			if err := json.Unmarshal(body, &event); err != nil {
+				return resil.Stop(err) // logged and dropped: a retry would fail too
+			}
+			// Drop an id already handled. Any other error is answered 500,
+			// and the sender tries again.
+			fmt.Println(id, event.Type)
+			return nil
+		},
+	})
+
+	body := `{"type":"user.created"}`
+	r := httptest.NewRequest(http.MethodPost, "/hooks", strings.NewReader(body))
+	hail.SetHeaders(r.Header, "msg_1", time.Now(), []byte(body), secret)
+	w := httptest.NewRecorder()
+	http.DefaultServeMux.ServeHTTP(w, r)
+	fmt.Println(w.Code)
+	// Output:
+	// msg_1 user.created
+	// 204
 }
 
 // A service enqueues events in the transaction of the change they tell of,

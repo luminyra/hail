@@ -8,7 +8,8 @@
 // v1 HMAC-SHA256 signatures, one per [Secret], so that a secret rotates
 // without a missed delivery. [Sign] and [SetHeaders] sign on the sending
 // side; [Verify] and [Verifier] check on the receiving side, including the
-// timestamp's tolerance.
+// timestamp's tolerance. A [Receiver] is the whole HTTP handler of a webhook
+// URL.
 //
 // # Delivery
 //

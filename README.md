@@ -9,7 +9,7 @@
 
 hail calls out to someone when something happens. It delivers webhooks from a Go service: events are committed to a PostgreSQL queue with the change they tell of, and a dispatcher posts each one, signed as [Standard Webhooks](https://www.standardwebhooks.com) describes, to the endpoint of the tenant it belongs to, retrying until it is accepted or too old.
 
-- **Standard Webhooks on both sides.** `Sign` and `SetHeaders` for senders, `Verify` and `Verifier` for receivers, with several secrets for rotation, timestamp tolerance and the reference test vectors.
+- **Standard Webhooks on both sides.** `Sign` and `SetHeaders` for senders, `Verify`, `Verifier` and the ready-made `Receiver` handler for receivers, with several secrets for rotation, timestamp tolerance and the reference test vectors.
 - **Transactional outbox.** `Queue.Enqueue` writes in your `*sql.Tx`, or the one your context carries, so no webhook is sent for a change rolled back and none is lost for one committed.
 - **Isolation and order.** Each tenant's events go apart from the others', so a slow or failing endpoint delays no one else. Events of one key, such as a user, arrive one at a time and in commit order.
 - **Many instances.** Any number of dispatchers share a queue; a lease lets one at a time send a tenant's events.
@@ -83,17 +83,15 @@ err = queue.Enqueue(ctx, tx, hail.Event{
 })
 ```
 
-The receiver checks each request:
+The receiver checks each request and handles it:
 
 ```go
-verifier := hail.Verifier{Secrets: []hail.Secret{secret}}
-http.HandleFunc("POST /hooks", func(w http.ResponseWriter, r *http.Request) {
-	body, err := verifier.VerifyRequest(r)
-	if err != nil {
-		http.Error(w, "bad signature", http.StatusUnauthorized)
-		return
-	}
-	// Drop r.Header.Get(hail.HeaderID) if already handled, then act on body.
+http.Handle("/hooks", &hail.Receiver{
+	Verifier: hail.Verifier{Secrets: []hail.Secret{secret}},
+	Handle: func(ctx context.Context, id string, body []byte) error {
+		// Drop id if already handled, then act on body.
+		return nil
+	},
 })
 ```
 
@@ -108,6 +106,40 @@ http.HandleFunc("POST /hooks", func(w http.ResponseWriter, r *http.Request) {
 A `Secret` is shown to receivers as `whsec_` and base64: `NewSecret` makes 32 random bytes, `Encode` serializes, `ParseSecret` reads with or without the prefix and refuses a secret under `MinSecretLen`, 16 bytes once decoded, with an error matching `ErrSecretTooShort` (code `HAIL_SECRET_TOO_SHORT`), or an empty one with `ErrNoSecret`. `String` and `LogValue` print `whsec_***`, so a secret logged by mistake stays secret. Give each endpoint its own.
 
 To rotate a secret, return both from the resolver, new first: every request carries both signatures until the receiver has the new one, then drop the old.
+
+### Receive webhooks
+
+`Receiver` is the `http.Handler` of a webhook URL. It reads the body, verifies it with its `Verifier` and calls `Handle` with the `webhook-id` and the body. The answer tells the sender whether to try again:
+
+| Answer | When |
+| --- | --- |
+| 204 | `Handle` returned nil, or an error marked with `resil.Stop`, which is logged |
+| 500 | `Handle` returned any other error, which is logged: the sender tries again |
+| 401 | The headers, timestamp or signature do not verify; the reason is logged at the debug level |
+| 413 | The body is over `Verifier.MaxBody`, 1 MiB by default; an HTTP/1 connection is closed |
+| 400, 405 | The body cannot be read; the method is not POST |
+
+Mark an error with `resil.Stop` when no retry would help, such as a body that is not JSON. It is answered 204 because Standard Webhooks senders retry anything but a 2xx: hail's own dispatcher would send the webhook again for 72 hours and hold back the later events of its key.
+
+```go
+if err := json.Unmarshal(body, &event); err != nil {
+	return resil.Stop(err)
+}
+```
+
+When one URL takes the webhooks of several apps, each with its own secret, `SecretsFor` picks the secrets by the body, tried besides `Verifier.Secrets`. The body is not verified at that point, so use it for nothing else.
+
+```go
+SecretsFor: func(body []byte) []hail.Secret {
+	var head struct {
+		AppID string `json:"appId"`
+	}
+	_ = json.Unmarshal(body, &head)
+	return secrets[head.AppID] // none for an unknown app, which is answered 401
+},
+```
+
+For a handler with other answers, use `Verifier.VerifyRequest`.
 
 ### Enqueue in your transaction
 
@@ -307,6 +339,7 @@ The rounds go on while events are due. A round in which the endpoint accepts not
 | --- | --- |
 | Sign a webhook | `Sign`, `SetHeaders`, `HeaderID`, `HeaderTimestamp`, `HeaderSignature` |
 | Verify a webhook | `Verify`, `Verifier.Verify`, `Verifier.VerifyRequest`, `DefaultTolerance` |
+| Receive webhooks | `Receiver`, `Receiver.Handle`, `Receiver.SecretsFor` |
 | Manage secrets | `Secret`, `NewSecret`, `ParseSecret`, `MustParseSecret`, `Secret.Encode`, `MinSecretLen`, `ErrSecretTooShort` |
 | Store events | `NewQueue`, `QueueConfig`, `Queue.Enqueue`, `Queue.Purge`, `Event` |
 | Carry context to delivery | `QueueConfig.Inject`, `DispatcherConfig.Extract` |
