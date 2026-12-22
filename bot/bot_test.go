@@ -233,6 +233,32 @@ func TestAccept(t *testing.T) {
 	}
 }
 
+// A refusal counts even when its message is not text, such as GBK.
+func TestAcceptInvalidText(t *testing.T) {
+	err := Accept(nil, []byte("{\"errcode\":310000,\"errmsg\":\"\xc7\xeb\\u0000 sign\"}"))
+	ce, ok := errors.AsType[*CodeError](err)
+	if !ok || ce.Code != 310000 || !utf8.ValidString(ce.Message) || strings.Contains(ce.Message, "\x00") || !strings.HasSuffix(ce.Message, " sign") {
+		t.Fatalf("%q", err)
+	}
+}
+
+func TestRenderInvalidUTF8(t *testing.T) {
+	const cut = "upstream said \xe7\xad"
+	a := Alert{Type: "t", Source: cut, Title: cut, Text: cut + "\nmore", Fields: []Field{{cut, cut}}, Link: "https://example.com", LinkText: cut,
+		Data: map[string]any{"error": cut, "nested": []Field{{cut, cut}}}}
+	for _, f := range []Format{Standard, Feishu, WeCom, DingTalk, Slack} {
+		e, err := Event("ops", f, a)
+		if err != nil || !utf8.Valid(e.Payload) || !strings.Contains(string(e.Payload), "upstream said \uFFFD") {
+			t.Errorf("%s: %s %v", f, e.Payload, err)
+			continue
+		}
+		var v any
+		if err := json.Unmarshal(e.Payload, &v); err != nil {
+			t.Errorf("%s: %v", f, err)
+		}
+	}
+}
+
 func TestRedact(t *testing.T) {
 	for in, want := range map[string]string{
 		"https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=SECRET": "https://qyapi.weixin.qq.com/…",

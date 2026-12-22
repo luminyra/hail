@@ -354,6 +354,18 @@ func TestStoreStatements(t *testing.T) {
 	}
 }
 
+// PostgreSQL refuses NUL and invalid UTF-8 in a TEXT column.
+func TestPostponeStoresAnyErrorText(t *testing.T) {
+	f := &fakeDB{}
+	q := newQueue(t, f, QueueConfig{Table: "hooks"})
+	if err := q.postpone(t.Context(), queued{seq: 1}, time.Minute, "bad\x00 token \xc7\xeb 签名"); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.args[len(f.args)-1][4].Value; got != "bad token \uFFFD 签名" {
+		t.Fatalf("stored %q", got)
+	}
+}
+
 func TestStoreFailures(t *testing.T) {
 	ctx := t.Context()
 	boom := errors.New("boom")

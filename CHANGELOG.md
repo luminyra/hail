@@ -6,6 +6,16 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.9.3] - 2026-12-22
+
+Released as `v0.9.3`.
+
+### Fixed
+
+- A failure whose text holds NUL or invalid UTF-8, such as a bot's error message, is recorded like any other. Before, PostgreSQL refused the statement, so the attempt was not counted and the event was sent again every few seconds, without backoff, until its lifetime ran out. Invalid UTF-8 is stored as U+FFFD and NUL is left out.
+- `bot.Render` and `bot.Event` replace invalid UTF-8 in an alert with U+FFFD. Before, rendering failed with an error in every format but `WeCom`, depending on the field, and the alert was never queued.
+- `bot.Accept` refuses an answer with an error code whose message is not valid UTF-8. Before, it took such a refusal for an acceptance and the alert was lost.
+
 ## [0.9.2] - 2026-12-21
 
 Released as `v0.9.2`.

@@ -685,3 +685,26 @@ func TestDispatchersShareAQueue(t *testing.T) {
 		t.Fatalf("delivered %d", n)
 	}
 }
+
+// PostgreSQL refuses NUL and invalid UTF-8 in text, which a receiver's error
+// message may hold: the attempt must count and back off all the same.
+func TestUnstorableErrorTextBacksOff(t *testing.T) {
+	f := setUp(t)
+	tenant := f.tenant(&backend{})
+	f.stage(tenant, "", "one")
+	cfg := f.config(hail.DispatcherConfig{Retry: resil.Retry{Delay: time.Hour, MaxDelay: time.Hour}})
+	cfg.Send = func(context.Context, hail.Delivery) error { return errors.New("bad\x00 token \xc7\xeb") }
+	d, err := hail.NewDispatcher(f.queue, f, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Start(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = d.Close() })
+	for deadline := time.Now().Add(10 * time.Second); f.rows("SELECT count(*) FROM {events} WHERE attempts = 1 AND due_at > now() AND last_error = 'bad token \uFFFD'") != 1; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("attempt not recorded:\n%s", f.logs)
+		}
+	}
+}

@@ -390,7 +390,9 @@ func (q *Queue) remove(ctx context.Context, seq int64) error {
 
 // postpone counts a failed attempt at w and makes it due after wait, and with
 // it the later ones of its key: none can go before it, and one that is due
-// costs every look for work.
+// costs every look for work. The receiver may have written part of cause, so
+// it is stored as text that PostgreSQL takes: a refused statement would leave
+// the attempt uncounted and the event sent again without backoff.
 func (q *Queue) postpone(ctx context.Context, w queued, wait time.Duration, cause string) error {
 	var key sql.NullString
 	if w.event.Key != "" {
@@ -403,8 +405,14 @@ func (q *Queue) postpone(ctx context.Context, w queued, wait time.Duration, caus
  last_error = CASE WHEN seq = $1 THEN $5 ELSE last_error END,
 			due_at = now() + $2::bigint * interval '1 microsecond'
 		WHERE seq = $1 OR (tenant = $3 AND order_key = $4 AND seq > $1)`),
-		w.seq, wait.Microseconds(), w.event.Tenant, key, cause, w.pending)
+		w.seq, wait.Microseconds(), w.event.Tenant, key, storable(cause), w.pending)
 	return err
+}
+
+// storable returns s as a TEXT column takes it: invalid UTF-8 is replaced
+// with U+FFFD and NUL left out.
+func storable(s string) string {
+	return strings.ReplaceAll(strings.ToValidUTF8(s, "\uFFFD"), "\x00", "")
 }
 
 // expire forgets the events older than age and the leases that ran out that

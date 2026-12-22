@@ -16,6 +16,7 @@
 package bot
 
 import (
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -268,7 +269,9 @@ func truncateRunes(s string, n int) string {
 	return string(r[:n-1]) + "…"
 }
 
-// Render builds an alert's payload in a format.
+// Render builds an alert's payload in a format. Invalid UTF-8 in the alert,
+// such as an upstream's error text cut inside a character, is replaced with
+// U+FFFD.
 func Render(f Format, a Alert) ([]byte, error) {
 	if a.Link != "" {
 		u, err := url.Parse(a.Link)
@@ -292,7 +295,7 @@ func Render(f Format, a Alert) ([]byte, error) {
 	default:
 		return nil, fmt.Errorf("%w %q", ErrFormat, f)
 	}
-	return json.Marshal(v, json.Deterministic(true))
+	return json.Marshal(v, json.Deterministic(true), jsontext.AllowInvalidUTF8(true))
 }
 
 func standard(a Alert) any {

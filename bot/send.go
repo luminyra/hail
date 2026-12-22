@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/luminyra/hail"
@@ -151,7 +152,8 @@ func chain(first, then func(*http.Response, []byte) error) func(*http.Response, 
 // {"code":N,"msg":...} (or the older {"StatusCode":N,"StatusMessage":...}),
 // WeCom and DingTalk {"errcode":N,"errmsg":...}, with N zero on success. A
 // body that is not such JSON is accepted. Rate limits are refused this way
-// too, such as WeCom's 45009, and retried with hail's backoff.
+// too, such as WeCom's 45009, and retried with hail's backoff. Invalid UTF-8
+// and NUL in the message do not reach the error.
 func Accept(_ *http.Response, body []byte) error {
 	var r struct {
 		Code          *int64 `json:"code"`
@@ -161,7 +163,7 @@ func Accept(_ *http.Response, body []byte) error {
 		ErrCode       *int64 `json:"errcode"`
 		ErrMsg        string `json:"errmsg"`
 	}
-	if json.Unmarshal(body, &r) != nil {
+	if json.Unmarshal(body, &r, jsontext.AllowInvalidUTF8(true)) != nil {
 		return nil
 	}
 	for _, c := range []struct {
@@ -169,7 +171,7 @@ func Accept(_ *http.Response, body []byte) error {
 		msg  string
 	}{{r.Code, r.Msg}, {r.StatusCode, r.StatusMessage}, {r.ErrCode, r.ErrMsg}} {
 		if c.code != nil && *c.code != 0 {
-			return &CodeError{Code: *c.code, Message: c.msg}
+			return &CodeError{Code: *c.code, Message: strings.ReplaceAll(c.msg, "\x00", "")}
 		}
 	}
 	return nil
