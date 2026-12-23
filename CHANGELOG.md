@@ -6,6 +6,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-23
+
+Released as `v0.10.0`.
+
 ### Added
 
 - `Receiver`, the `http.Handler` of a webhook URL: it reads the body, verifies it and calls `Handle` with the `webhook-id` and the body. It answers 204, 500 when `Handle` fails so that the sender tries again, 401 without a valid signature, 413 to a body over `Verifier.MaxBody`, closing the connection as `http.MaxBytesReader` does, and 405 to anything but POST. An error marked with `resil.Stop` is logged and answered 204, since senders retry anything else. `SecretsFor` picks secrets by the body, for a URL that takes the webhooks of several apps.
