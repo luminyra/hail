@@ -6,6 +6,14 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-29
+
+Released as `v0.10.1`.
+
+### Dependencies
+
+- [`hail`](https://github.com/luminyra/hail/compare/v0.10.0...v0.10.1) updates its Go module dependencies, including `resil v0.8.1`, `trans v0.8.1`.
+
 ## [0.10.0] - 2026-12-23
 
 Released as `v0.10.0`.
